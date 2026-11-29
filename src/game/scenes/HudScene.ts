@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { AMMO, AMMO_ORDER, AmmoId, SHIELDS, SHIELD_ORDER, SHOP_BY_ID, TANK_CLASSES, clampAngle, clampPower } from '../../sim';
+import { AMMO, AMMO_ORDER, AmmoId, SHIELDS, SHIELD_ORDER, TANK_CLASSES, clampAngle, clampPower } from '../../sim';
 import { Session } from '../session';
 import { sfx, unlockAudio } from '../sfx';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES, safeInsets } from '../style';
@@ -26,7 +26,6 @@ export class HudScene extends Phaser.Scene {
   private callout!: Phaser.GameObjects.Text;
   private aimText!: Phaser.GameObjects.Text;
   private fuelText!: Phaser.GameObjects.Text;
-  private ammoInfo!: Phaser.GameObjects.Text;
   private creditsText!: Phaser.GameObjects.Text;
   private btnShield!: Button;
   private btnFuel!: Button;
@@ -85,7 +84,6 @@ export class HudScene extends Phaser.Scene {
     this.callout = txt(22, PAL.hudText, FONT_HEAD).setOrigin(0.5).setAlpha(0).setStroke('#0d0f0b', 6);
     this.aimText = txt(14).setOrigin(0.5);
     this.fuelText = txt(11, PAL.hudDim);
-    this.ammoInfo = txt(12, PAL.hudText).setOrigin(1, 1).setStroke('#0d0f0b', 4);
     this.creditsText = txt(14, PAL.amber).setStroke('#0d0f0b', 4);
     this.btnShield = new Button(this, 0, 0, { w: 10, h: 10, label: 'SHIELD', font: FONT_MONO, onClick: () => this.useShield() });
     this.btnFuel = new Button(this, 0, 0, { w: 10, h: 10, label: 'FUEL', font: FONT_MONO, onClick: () => this.useFuel() });
@@ -185,16 +183,11 @@ export class HudScene extends Phaser.Scene {
     this.aimText.setFontSize(fs(13)).setPosition((ncol0 + ncol1) / 2, by).setLineSpacing(nb * 0.45);
 
     // Ammo chips above FIRE
-    const cw = 64 * u;
+    const cw = Math.min(84 * u, (W - L - R - 2 * m - 180 * u) / AMMO_ORDER.length - 6 * u);
     const ch = 32 * u;
     const chipsY = by - bh / 2 - nb * 0.6 - ch / 2 - 14 * u;
     this.chips = { cw, ch, y: chipsY, right: W - R - m, gap: 6 * u };
     for (const a of AMMO_ORDER) this.ammoBtns[a]!.resize(cw, ch, Math.round(12 * u)).setPosition(-1000, -1000);
-    this.ammoInfo
-      .setFontSize(fs(12))
-      .setPosition(W - R - m, chipsY - ch / 2 - 6 * u)
-      .setWordWrapWidth(Math.min(W * 0.5, 330 * u))
-      .setAlign('right');
   }
 
   // -------------------------------------------------------------------------------------
@@ -452,14 +445,7 @@ export class HudScene extends Phaser.Scene {
     const human = this.session.ai.findIndex((a) => a == null);
     this.creditsText.setText(human >= 0 ? `₵ ${s.players[human].credits}` : '');
 
-    const info: Record<AmmoId, string> = {
-      standard: 'STD · Standard shell. Unlimited, reliable.',
-      he: `HE · ${SHOP_BY_ID.he.desc}`,
-      ap: `AP · ${SHOP_BY_ID.ap.desc} Best vs the heavy Bulwark.`,
-      cluster: `CLU · ${SHOP_BY_ID.cluster.desc}`,
-      earthmover: `DIRT · ${SHOP_BY_ID.earthmover.desc}`,
-    };
-    this.ammoInfo.setText(act ? info[cur.ammoSel] : '').setVisible(act);
+
 
     // readouts
     const u = this.u;

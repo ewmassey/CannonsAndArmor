@@ -140,7 +140,7 @@ export class MenuScene extends Phaser.Scene {
       }
       add(
         this.add
-          .text(x, btn.y + 80 * u, `${cls.role.toUpperCase()} · HP ${cls.hp} · FUEL ${cls.fuel}\n${cls.perk}`, {
+          .text(x, btn.y + 80 * u, `${cls.role.toUpperCase()} · HP ${cls.hp}`, {
             fontFamily: FONT_MONO,
             fontSize: `${Math.round(11 * u)}px`,
             color: PAL.hudDim,

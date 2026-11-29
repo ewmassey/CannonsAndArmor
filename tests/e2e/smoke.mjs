@@ -125,9 +125,53 @@ async function run(name, ctxOpts) {
   if (after.phase === 'aiming' && aiShots < 2) fail(`${name}: expected the AI to fire (fires logged: ${aiShots})`);
   await page.screenshot({ path: `${shots}${name}-6-back-to-you.png` });
 
+  // Round 2: finish the round with a forced point-blank kill, then the shop must still respond.
+  if ((await state()).phase === 'aiming') {
+    await page.evaluate(() => {
+      const s = window.__cna.session;
+      const me = s.state.tanks[0];
+      const foe = s.state.tanks[1];
+      foe.hp = 1;
+      foe.shield = null;
+      foe.x = me.x + 60;
+      foe.y = me.y;
+      me.facing = 1;
+      s.send({ t: 'fire', ammo: 'standard', angle: 0, power: 40 });
+    });
+  }
+  await page.waitForFunction(() => window.__cna.game.scene.isActive('RoundEnd'), null, { timeout: 45000 });
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__cna.game.scene.isActive('Shop'), null, { timeout: 30000 });
+  await page.waitForTimeout(600);
+  const shopCounts = () =>
+    page.evaluate(() =>
+      window.__cna.game.scene
+        .getScene('Shop')
+        .children.list.filter((o) => o.type === 'Text' && /^\d+\/\d+$/.test(o.text))
+        .map((o) => o.text)
+        .join(','),
+    );
+  const c0 = await shopCounts();
+  await page.evaluate(() => window.__cna.session.send({ t: 'buy', player: 0, item: 'ap' }));
+  await page.waitForTimeout(500);
+  const c1 = await shopCounts();
+  if (c0 === c1) fail(`${name}: round-2 shop did not update after buying (${c0} -> ${c1})`);
+  // tap an item name to open its info
+  const nameXY = await page.evaluate(() => {
+    const t = window.__cna.game.scene.getScene('Shop').children.list.find((o) => o.type === 'Text' && o.text.includes('ⓘ'));
+    const z = window.__cna.game.scale.zoom ?? 1;
+    return { x: (t.x + 20) * z, y: t.y * z };
+  });
+  await page.mouse.click(nameXY.x, nameXY.y);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${shots}${name}-7-round2-shop.png` });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__cna.session.state.phase === 'aiming', null, { timeout: 10000 });
+
   await browser.close();
   if (errors.length) fail(`${name}: console errors:\n${errors.join('\n')}`);
-  console.log(`✓ ${name}: menu → shop → shield → aim → drive → fire → AI turn → back to player`);
+  console.log(`✓ ${name}: menu → shop → shield → aim → drive → fire → AI turn → round 2 shop → deploy`);
 }
 
 let code = 0;
