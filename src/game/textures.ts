@@ -208,6 +208,24 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0x9aa59e, 0.8).fillEllipse(3, 3, 8, 2).fillEllipse(27, 3, 8, 2);
     g.fillStyle(0xd94b3d, 1).fillCircle(15, 10, 1.5);
   });
+  gen('droneStrike', 30, 12, () => {
+    // slim one-way attack drone with a red warhead
+    g.fillStyle(0x3a3f3b, 1).fillTriangle(2, 6, 22, 2, 22, 10);
+    g.fillStyle(0xc8553d, 1).fillTriangle(22, 3, 29, 6, 22, 9);
+    g.fillStyle(0x2a2e2b, 1).fillRect(6, 1, 2, 10);
+  });
+  gen('droneBomber', 36, 16, () => {
+    g.fillStyle(0x2e3430, 1).fillRoundedRect(9, 4, 18, 7, 2);
+    g.lineStyle(2, 0x2e3430, 1).lineBetween(2, 4, 34, 4);
+    g.fillStyle(0x9aa59e, 0.8).fillEllipse(3, 3, 9, 2).fillEllipse(33, 3, 9, 2);
+    g.fillStyle(0x1d2022, 1).fillEllipse(18, 13, 8, 5); // slung bomb
+  });
+  gen('droneLoiter', 34, 12, () => {
+    g.fillStyle(0x6b6448, 1).fillRect(4, 5, 26, 3); // wing
+    g.fillStyle(0x4b4a30, 1).fillEllipse(17, 7, 14, 6);
+    g.fillStyle(0xc8553d, 1).fillCircle(24, 7, 1.6);
+    g.fillStyle(0x2a2e2b, 1).fillRect(5, 3, 2, 6);
+  });
   gen('rod', 6, 64, () => {
     for (let i = 0; i < 64; i += 2) g.fillStyle(0xffffff, (i / 64) * 0.9).fillRect(1, i, 4, 2);
     g.fillStyle(0xe8f4ff, 1).fillRect(0, 56, 6, 8);

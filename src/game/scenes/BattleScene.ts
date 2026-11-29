@@ -9,9 +9,15 @@ import {
   SHIELDS,
   SHIELD_RADIUS,
   ShieldId,
-  DRONE_FRAMES,
-  DRONE_RANGE,
+  DRONES,
   DRONE_REVEAL,
+  DroneKind,
+  LOITER_CAP,
+  Rng,
+  inSight,
+  jammerRadius,
+  planDroneAttack,
+  planJammer,
   DroneState,
   StrikeKind,
   droneStep,
@@ -55,6 +61,7 @@ interface TankView {
 const PLAYBACK = 1.35;
 
 const SHIELD_TINT: Record<ShieldId, number> = { shieldLight: 0x9fd3ff, shieldHeavy: 0xffc46b, deflector: 0x6ff0d0 };
+const DRONE_TEX: Record<DroneKind, string> = { recon: 'drone', strike: 'droneStrike', bomber: 'droneBomber', loiter: 'droneLoiter' };
 const FACE_LABEL = { front: 'FRONT', side: 'SIDE', rear: 'REAR', top: 'ROOF' } as const;
 
 export class BattleScene extends Phaser.Scene {
@@ -87,7 +94,18 @@ export class BattleScene extends Phaser.Scene {
   private ghostLabels: Phaser.GameObjects.Text[] = [];
   private markerLabels = new Map<number, Phaser.GameObjects.Text>();
   /** Live recon-drone flight (the human steering it). */
-  droneMode: { d: DroneState; inputs: number[]; sprite: Phaser.GameObjects.Image; acc: number; fx: boolean } | null = null;
+  droneMode: {
+    d: DroneState;
+    inputs: number[];
+    drops: number[];
+    rng: Rng;
+    sprite: Phaser.GameObjects.Image;
+    acc: number;
+    fx: boolean;
+  } | null = null;
+  /** Bomber: the player tapped DROP. */
+  dropRequested = false;
+  private loiterSprites = new Map<number, Phaser.GameObjects.Image>();
   /** World point the player's finger is steering the drone toward. */
   droneSteer: { x: number; y: number } | null = null;
   /** Picking a target for fire support. */
@@ -130,6 +148,8 @@ export class BattleScene extends Phaser.Scene {
     this.targeting = null;
     this.localDrone = false;
     this.fast = false;
+    this.dropRequested = false;
+    this.loiterSprites = new Map();
 
     this.smokeFx = this.add.particles(0, 0, 'smoke', {
       emitting: false,
@@ -333,10 +353,71 @@ export class BattleScene extends Phaser.Scene {
         if (this.viewer < 0 || ev.player === this.viewer) await this.playScan(ev.revealed);
         else this.events.emit('radio', 'ENEMY SATELLITE PASS — YOU ARE EXPOSED');
         break;
-      case 'drone':
-        if (this.localDrone && ev.tank === this.viewer) this.localDrone = false;
-        else await this.playDroneReplay(ev.tank, ev.path, ev.revealed);
+      case 'drone': {
+        const local = this.localDrone && ev.tank === this.viewer;
+        if (local) this.localDrone = false;
+        else await this.playDroneReplay(ev.tank, ev.path, ev.revealed, ev.kind);
+        const ex = ev.path[ev.path.length - 2];
+        const ey = ev.path[ev.path.length - 1];
+        if (ev.ended === 'shot') {
+          this.sparkFx.explode(24, ex, ey);
+          sfx.ricochet();
+          this.floatText(ex, ey - 24, 'SHOT DOWN BY CIWS', '#ffe08a', 1.1);
+        } else if (ev.ended === 'jammed') {
+          this.sparkFx.explode(12, ex, ey);
+          this.floatText(ex, ey - 24, 'JAMMED — DRONE LOST', '#bfe6ff', 1.1);
+        }
+        if (ev.bombPaths.length) await this.playCluster(ev.tank, ev.bombPaths, 'bomb');
         break;
+      }
+      case 'loiterPlaced': {
+        const sp = this.add.image(ev.x, ev.y, 'droneLoiter').setDepth(23).setScale(1.5);
+        this.loiterSprites.set(ev.id, sp);
+        if (ev.owner === this.viewer) this.floatText(ev.x, ev.y - 30, 'LOITERING · 3 TURNS', '#ffd36a', 0.9);
+        break;
+      }
+      case 'loiterExpired': {
+        const sp = this.loiterSprites.get(ev.id);
+        if (sp) {
+          this.floatText(sp.x, sp.y - 20, 'BATTERY DEAD', PAL.hudDim, 0.8);
+          sp.destroy();
+          this.loiterSprites.delete(ev.id);
+        }
+        break;
+      }
+      case 'droneDown': {
+        const sp = this.loiterSprites.get(ev.id);
+        sp?.destroy();
+        this.loiterSprites.delete(ev.id);
+        this.sparkFx.explode(30, ev.x, ev.y);
+        this.smokeFx.explode(6, ev.x, ev.y);
+        sfx.explosion(20);
+        this.floatText(ev.x, ev.y - 24, 'DRONE DOWN', '#ffe08a', 1.1);
+        break;
+      }
+      case 'loiterStrike': {
+        const sp = this.loiterSprites.get(ev.id);
+        this.loiterSprites.delete(ev.id);
+        const p = ev.path;
+        const dive = sp ?? this.add.image(p[0], p[1], 'droneLoiter').setDepth(23).setScale(1.5);
+        dive.setVisible(true);
+        this.events.emit('radio', ev.owner === this.viewer ? 'LOITERING DRONE ENGAGING' : 'INCOMING DRONE!');
+        await this.panTo(p[0], p[1] + 80, 350);
+        sfx.shriek();
+        const end = ev.outcome === 'hit' ? p.length - 2 : Math.floor(p.length / 2 / 2) * 2;
+        await this.tween({ targets: dive, x: p[end], y: p[end + 1], duration: 420 / this.speed, ease: 'Quad.easeIn' });
+        if (ev.outcome !== 'hit') {
+          this.sparkFx.explode(24, dive.x, dive.y);
+          this.floatText(dive.x, dive.y - 24, ev.outcome === 'shot' ? 'SHOT DOWN BY CIWS' : 'JAMMED', '#ffe08a', 1.1);
+        }
+        dive.destroy();
+        break;
+      }
+      case 'jammer': {
+        const v = this.views[ev.tank];
+        if (v && this.canSee(ev.tank)) this.floatText(v.root.x, v.root.y - 80, ev.on ? 'JAMMER ON' : 'JAMMER OFF', '#bfe6ff', 0.9);
+        break;
+      }
       case 'strikeMarked': {
         const label = this.add
           .text(ev.x, 0, ev.kind === 'rod' ? 'ROD FROM GOD' : 'AIR STRIKE', { fontFamily: FONT_MONO, fontSize: '16px', color: '#ff6b5a', stroke: '#0d0f0b', strokeThickness: 4 })
@@ -430,6 +511,8 @@ export class BattleScene extends Phaser.Scene {
     this.lastPaths = [null, null];
     for (const l of this.markerLabels.values()) l.destroy();
     this.markerLabels.clear();
+    for (const sp of this.loiterSprites.values()) sp.destroy();
+    this.loiterSprites.clear();
     for (const gh of this.ghosts) gh.destroy();
     for (const gl of this.ghostLabels) gl.destroy();
     this.ghosts = s.tanks.map((t) =>
@@ -588,12 +671,12 @@ export class BattleScene extends Phaser.Scene {
   }
 
   /** Five bomblets falling at once; the camera follows their centre. */
-  private async playCluster(tank: number, paths: number[][]): Promise<void> {
+  private async playCluster(tank: number, paths: number[][], texture = 'shell'): Promise<void> {
     const cam = this.cameras.main;
     const px = DPR / cam.zoom;
     const color = PAL.team[tank];
     sfx.chute();
-    const shells = paths.map((p) => this.add.image(p[0], p[1], 'shell').setDepth(22).setScale(Math.max(0.8, (7 * px) / 7)));
+    const shells = paths.map((p) => this.add.image(p[0], p[1], texture).setDepth(22).setScale(Math.max(0.8, (7 * px) / 7)));
     const focus = this.add.zone(paths[0][0], paths[0][1], 1, 1);
     this.following = true;
     cam.startFollow(focus, false, 0.15, 0.15);
@@ -830,6 +913,12 @@ export class BattleScene extends Phaser.Scene {
     sess.busy = true;
     this.events.emit('aiThinking', me);
     await this.wait(700);
+    const jam = planJammer(sess.state, diff);
+    if (jam) {
+      sess.send(jam);
+      await this.queue;
+      sess.busy = true;
+    }
     const shield = planShield(sess.state, diff);
     if (shield) {
       sess.send(shield);
@@ -845,6 +934,11 @@ export class BattleScene extends Phaser.Scene {
     const strike = planStrike(sess.state, diff);
     if (strike) {
       sess.send(strike);
+      return;
+    }
+    const droneAttack = planDroneAttack(sess.state, diff);
+    if (droneAttack) {
+      sess.send(droneAttack);
       return;
     }
     const drive = planDrive(sess.state, diff);
@@ -940,6 +1034,25 @@ export class BattleScene extends Phaser.Scene {
         }
       });
     }
+    // jammer bubbles (visible when you can see the tank)
+    for (const tk of s.tanks) {
+      if (!tk.alive || !this.canSee(tk.id)) continue;
+      const jr = jammerRadius(tk);
+      if (jr <= 0) continue;
+      const v = this.views[tk.id];
+      if (!v) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(t / 300 + tk.id);
+      g.lineStyle(2 * sw, 0x7fc8ff, tk.jammerOn ? 0.25 + 0.25 * pulse : 0.12);
+      g.strokeCircle(v.root.x, v.root.y - 12, jr);
+    }
+    // parked loitering drones: owners always see theirs; enemies only within sight
+    for (const l of s.loiterers) {
+      const sp = this.loiterSprites.get(l.id);
+      if (!sp) continue;
+      const seen = this.viewer < 0 || l.owner === this.viewer || inSight(s, this.viewer, l.x, l.y);
+      sp.setVisible(seen).setPosition(l.x + Math.sin(t / 400 + l.id) * 10, l.y + Math.cos(t / 300 + l.id) * 4);
+      if (seen) g.lineStyle(1.5 * sw, l.owner === this.viewer ? 0xffd36a : 0xff6b5a, 0.35).strokeCircle(l.x, l.y, 120);
+    }
     // fire-support markers (visible to everyone)
     for (const p of s.pending) {
       const gy = surfaceY(s.terrain, p.x);
@@ -993,9 +1106,10 @@ export class BattleScene extends Phaser.Scene {
     await this.focusCurrent(500);
   }
 
-  private async playDroneReplay(tank: number, path: number[], revealed: number[]): Promise<void> {
+  private async playDroneReplay(tank: number, path: number[], revealed: number[], kind: DroneKind = 'recon'): Promise<void> {
     const cam = this.cameras.main;
-    const sprite = this.add.image(path[0], path[1], 'drone').setDepth(23).setScale(1.4);
+    const sprite = this.add.image(path[0], path[1], DRONE_TEX[kind]).setDepth(23).setScale(1.4);
+    if (kind !== 'recon') this.events.emit('radio', tank === this.viewer ? `${DRONES[kind].name.toUpperCase()} AWAY` : `ENEMY ${DRONES[kind].name.toUpperCase()} INBOUND`);
     this.following = true;
     cam.startFollow(sprite, false, 0.15, 0.15);
     const frames = path.length / 2;
@@ -1091,13 +1205,23 @@ export class BattleScene extends Phaser.Scene {
   // ---------------------------------------------------------------------------------------
   // Recon drone (player-steered)
 
-  startDroneMode(): void {
+  /** Can the current player launch this kind of drone right now? */
+  canLaunch(kind: DroneKind): boolean {
     const s = this.session.state;
     const me = s.tanks[s.turn];
-    if (this.droneMode || me.items.drone <= 0 || me.usedDroneThisTurn) return;
+    if (me.items[DRONES[kind].item] <= 0) return false;
+    if (kind === 'recon' && me.usedDroneThisTurn) return false;
+    if (kind === 'loiter' && s.loiterers.filter((l) => l.owner === me.id).length >= LOITER_CAP) return false;
+    return true;
+  }
+
+  startDroneMode(kind: DroneKind = 'recon'): void {
+    const s = this.session.state;
+    const me = s.tanks[s.turn];
+    if (this.droneMode || !this.canLaunch(kind)) return;
     this.session.busy = true;
-    const d = startDrone(me);
-    const sprite = this.add.image(d.x, d.y, 'drone').setDepth(23).setScale(1.6);
+    const d = startDrone(me, kind);
+    const sprite = this.add.image(d.x, d.y, DRONE_TEX[kind]).setDepth(23).setScale(1.6);
     let fx = false;
     const cam = this.cameras.main;
     if (this.game.renderer.type === Phaser.WEBGL && cam.postFX) {
@@ -1107,11 +1231,13 @@ export class BattleScene extends Phaser.Scene {
       cm.contrast(0.35, true);
       fx = true;
     }
-    this.droneMode = { d, inputs: [], sprite, acc: 0, fx };
+    // Chance rolls (enemy jammer/CIWS) use a copy of the match RNG so the replay matches exactly.
+    this.droneMode = { d, inputs: [], drops: [], rng: new Rng(s.rng.state), sprite, acc: 0, fx };
     this.droneSteer = null;
+    this.dropRequested = false;
     this.following = true;
     cam.startFollow(sprite, false, 0.2, 0.2);
-    cam.zoomTo(this.clampZoom(this.baseZoom * 1.1), 300);
+    cam.zoomTo(this.clampZoom(this.baseZoom * (kind === 'recon' ? 1.1 : 0.9)), 300);
     sfx.droneWhir();
   }
 
@@ -1136,21 +1262,38 @@ export class BattleScene extends Phaser.Scene {
           iy = Math.round((dy / len) * k);
         }
       }
+      let drop = false;
+      if (this.dropRequested) {
+        this.dropRequested = false;
+        if (m.d.kind === 'bomber' && m.d.bombs.length < 2) {
+          drop = true;
+          m.drops.push(m.d.frame);
+          sfx.whistle();
+        }
+      }
       m.inputs.push(ix, iy);
-      droneStep(s, me, m.d, ix, iy);
+      droneStep(s, me, m.d, ix, iy, m.rng, drop);
       if (m.d.frame % 12 === 0) sfx.droneWhir();
     }
     m.sprite.setPosition(m.d.x, m.d.y + Math.sin(this.time.now / 90) * 1.5);
     if (m.d.ended) this.endDroneMode();
   }
 
-  /** Battery (0..1) and signal (0..1) for the drone HUD. */
-  droneStatus(): { battery: number; signal: number } | null {
+  /** Battery (0..1), signal (0..1) and kind for the drone HUD. */
+  droneStatus(): { battery: number; signal: number; kind: DroneKind; bombsLeft: number; jammed: boolean } | null {
     const m = this.droneMode;
     if (!m) return null;
     const me = this.session.state.tanks[this.session.state.turn];
+    const def = DRONES[m.d.kind];
     const dist = Math.hypot(m.d.x - me.x, m.d.y - me.y);
-    return { battery: 1 - m.d.frame / DRONE_FRAMES, signal: Math.max(0, 1 - dist / DRONE_RANGE) };
+    const range = def.range * TANK_CLASSES[me.cls].droneRangeMult;
+    return {
+      battery: 1 - m.d.frame / def.frames,
+      signal: Math.max(0, 1 - dist / range),
+      kind: m.d.kind,
+      bombsLeft: 2 - m.d.bombs.length,
+      jammed: m.d.jammed,
+    };
   }
 
   endDroneMode(): void {
@@ -1162,18 +1305,34 @@ export class BattleScene extends Phaser.Scene {
     cam.stopFollow();
     this.following = false;
     if (m.fx) cam.postFX.clear();
+    const kind = m.d.kind;
     if (m.d.ended === 'crash') {
       this.sparkFx.explode(16, m.d.x, m.d.y);
       sfx.thud();
     }
-    const msg = m.d.ended === 'crash' ? 'DRONE LOST' : m.d.ended === 'signal' ? 'SIGNAL LOST' : 'DRONE RECOVERED';
-    this.floatText(m.d.x, m.d.y - 20, msg, '#bfe6ff', 0.9);
+    const msg: Record<string, string> = {
+      crash: 'DRONE LOST',
+      signal: 'SIGNAL LOST',
+      battery: kind === 'loiter' ? 'PARKED' : 'BATTERY DEAD',
+      hit: '',
+      shot: '',
+      jammed: '',
+    };
+    const text = m.d.ended ? msg[m.d.ended] ?? '' : kind === 'loiter' ? '' : kind === 'recon' ? 'DRONE RECOVERED' : 'ABORTED';
+    if (text) this.floatText(m.d.x, m.d.y - 20, text, '#bfe6ff', 0.9);
     m.sprite.destroy();
     this.localDrone = true;
-    this.session.send({ t: 'drone', inputs: m.inputs });
     cam.zoomTo(this.clampZoom(this.baseZoom), 300);
-    void this.focusCurrent(400);
-    if (this.session.state.phase === 'aiming' && !this.session.isAi(this.session.state.turn)) this.session.busy = false;
+    const major = DRONES[kind].major;
+    if (!major) {
+      this.session.send({ t: 'drone', kind, inputs: m.inputs, drops: m.drops });
+      void this.focusCurrent(400);
+      if (this.session.state.phase === 'aiming' && !this.session.isAi(this.session.state.turn)) this.session.busy = false;
+    } else {
+      // attack drones end the turn: their results play out as normal events
+      this.session.busy = false;
+      this.session.send({ t: 'drone', kind, inputs: m.inputs, drops: m.drops });
+    }
   }
 
   // ---------------------------------------------------------------------------------------

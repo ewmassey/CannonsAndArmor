@@ -11,8 +11,20 @@ import {
   Inventory,
   ItemId,
   ROUNDS_TO_WIN,
+  DRONES,
+  DRONE_BOMB,
+  DRONE_WARHEAD,
+  DroneKind,
+  FLAK_RADIUS,
+  LOITER_CAP,
+  LOITER_TRIGGER,
+  LOITER_TURNS,
+  LOITER_WARHEAD,
+  CIWS_CHANCE,
+  JAM_CRASH_CHANCE,
   ROD,
   ROD_SHAFT,
+  costFor,
   SHIELDS,
   SHOP_BY_ID,
   STRIKE_BOMB,
@@ -32,7 +44,7 @@ import { ArmorFace, directHit, distToTank, hitGeometry, hitTank, splashDamage } 
 import { FlightResult, Impact, ShellState, flyShell, muzzle } from './projectile';
 import { WALK_IN_TOLERANCE } from './ai';
 import { Rng } from './rng';
-import { Intel, flyDrone, newIntel, radarSweep, reveal, updateSightings } from './fog';
+import { Intel, flyDrone, jammerRadius, newIntel, radarSweep, reveal, updateSightings } from './fog';
 import {
   COLS,
   DirtyRect,
@@ -67,6 +79,15 @@ export interface PendingStrike {
   x: number;
 }
 
+export interface Loiterer {
+  id: number;
+  owner: number;
+  x: number;
+  y: number;
+  /** Owner turns left before it runs out of battery. */
+  turnsLeft: number;
+}
+
 export interface MatchState {
   setup: MatchSetup;
   rng: Rng;
@@ -77,6 +98,9 @@ export interface MatchState {
   intel: Intel[][];
   /** Fire support called in, landing at the start of the caller's next turn. */
   pending: PendingStrike[];
+  /** Parked loitering drones waiting to dive on an enemy that drives near. */
+  loiterers: Loiterer[];
+  nextDroneId: number;
   round: number;
   scores: number[];
   turn: number;
@@ -96,8 +120,8 @@ export type Command =
   | { t: 'move'; dir: 1 | -1; dist: number }
   | { t: 'aim'; angle: number; power: number }
   | { t: 'selectAmmo'; ammo: AmmoId }
-  | { t: 'use'; item: ShieldId | 'fuel' | 'scan' }
-  | { t: 'drone'; inputs: number[] }
+  | { t: 'use'; item: ShieldId | 'fuel' | 'scan' | 'jammer' }
+  | { t: 'drone'; kind?: DroneKind; inputs: number[]; drops?: number[] }
   | { t: 'callStrike'; kind: StrikeKind; x: number }
   | { t: 'fire'; ammo: AmmoId; angle: number; power: number }
   | { t: 'skip' }
@@ -124,7 +148,12 @@ export type SimEvent =
   | { e: 'shieldUp'; tank: number; kind: ShieldId; hp: number }
   | { e: 'refuel'; tank: number; fuel: number }
   | { e: 'scan'; player: number; revealed: number[] }
-  | { e: 'drone'; tank: number; path: number[]; revealed: number[]; ended: string }
+  | { e: 'drone'; tank: number; kind: DroneKind; path: number[]; revealed: number[]; ended: string; bombPaths: number[][] }
+  | { e: 'loiterPlaced'; id: number; owner: number; x: number; y: number }
+  | { e: 'loiterStrike'; id: number; owner: number; path: number[]; outcome: 'hit' | 'jammed' | 'shot' }
+  | { e: 'loiterExpired'; id: number }
+  | { e: 'droneDown'; id: number; x: number; y: number }
+  | { e: 'jammer'; tank: number; on: boolean }
   | { e: 'strikeMarked'; player: number; kind: StrikeKind; x: number }
   | { e: 'strikeIncoming'; player: number; kind: StrikeKind; x: number; paths: number[][] }
   | {
@@ -176,6 +205,8 @@ export function createMatch(setup: MatchSetup): { state: MatchState; events: Sim
     players: [0, 1].map(() => ({ credits: ECONOMY.start, inventory: emptyInventory(), ready: false })),
     intel: [0, 1].map(() => [newIntel(), newIntel()]),
     pending: [],
+    loiterers: [],
+    nextDroneId: 1,
     round: 0,
     scores: [0, 0],
     turn: 0,
@@ -206,6 +237,7 @@ function startRound(s: MatchState, events: SimEvent[]): void {
   s.phase = 'shopping';
   s.intel = s.tanks.map(() => s.tanks.map(() => newIntel()));
   s.pending = [];
+  s.loiterers = [];
   for (const p of s.players) p.ready = false;
   events.push({ e: 'roundStart', round: s.round });
   s.players.forEach((p, i) => events.push({ e: 'shop', player: i, credits: p.credits, inventory: { ...p.inventory } }));
@@ -225,7 +257,15 @@ function deploy(s: MatchState, events: SimEvent[]): void {
       drone: inv.drone,
       airstrike: inv.airstrike,
       rod: inv.rod,
+      droneStrike: inv.droneStrike,
+      droneBomber: inv.droneBomber,
+      droneLoiter: inv.droneLoiter,
+      jammer: inv.jammer,
     };
+    t.jammerOn = false;
+    // CIWS is fitted for one round.
+    t.ciws = inv.ciws > 0;
+    if (t.ciws) inv.ciws -= 1;
     // Radar is fitted for one round.
     t.radar = inv.radar > 0;
     if (t.radar) inv.radar -= 1;
@@ -251,6 +291,10 @@ function stowInventory(s: MatchState): void {
     inv.drone = t.items.drone;
     inv.airstrike = t.items.airstrike;
     inv.rod = t.items.rod;
+    inv.droneStrike = t.items.droneStrike;
+    inv.droneBomber = t.items.droneBomber;
+    inv.droneLoiter = t.items.droneLoiter;
+    inv.jammer = t.items.jammer;
     inv.parachute = t.chuteExtra;
   });
 }
@@ -272,6 +316,14 @@ function beginTurn(s: MatchState, events: SimEvent[]): void {
   t.usedDroneThisTurn = false;
   t.turnsThisRound += 1;
   if (t.ammo[t.ammoSel] <= 0) t.ammoSel = 'standard';
+  // An active jammer is loud: the player starting their turn can see whoever is jamming.
+  for (const o of s.tanks) if (o.id !== s.turn && o.alive && o.jammerOn) reveal(s, s.turn, o.id, s.turnNumber);
+  // The current player's loitering drones burn battery.
+  for (const l of s.loiterers.filter((q) => q.owner === s.turn)) {
+    l.turnsLeft -= 1;
+    if (l.turnsLeft <= 0) events.push({ e: 'loiterExpired', id: l.id });
+  }
+  s.loiterers = s.loiterers.filter((q) => q.turnsLeft > 0);
   radarSweep(s, s.turn);
   updateSightings(s);
   events.push({ e: 'turnStart', player: s.turn, wind: s.wind, turnNumber: s.turnNumber });
@@ -471,6 +523,22 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
   const start = { x: m.x, y: m.y, vx: m.dx * speed, vy: m.dy * speed };
   const main = flyWithBounces(s, tank, start, ammo, { id: tank.id, frames: 8 }, ammo.kind === 'cluster');
   events.push({ e: 'shot', tank: tank.id, ammo: ammoId, angle, power, path: main.path, impact: main.impact, marks: main.marks });
+  if (ammoId === 'flak') {
+    // Proximity fuse: any enemy loitering drone the shell passes near is destroyed.
+    const p = main.path;
+    s.loiterers = s.loiterers.filter((l) => {
+      if (l.owner === tank.id) return true;
+      for (let i = 0; i < p.length; i += 2) {
+        const dx = p[i] - l.x;
+        const dy = p[i + 1] - l.y;
+        if (dx * dx + dy * dy <= FLAK_RADIUS * FLAK_RADIUS) {
+          events.push({ e: 'droneDown', id: l.id, x: l.x, y: l.y });
+          return false;
+        }
+      }
+      return true;
+    });
+  }
 
   if (ammo.kind === 'cluster') {
     // Split at the apex (or wherever the shell ended if it hit something on the way up).
@@ -507,6 +575,45 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
   if (!checkRoundEnd(s, events)) nextTurn(s, events);
 }
 
+/** A tank that drives near an enemy loitering drone gets dived on. Returns true if the round ended. */
+function loiterCheck(s: MatchState, tank: Tank, events: SimEvent[]): boolean {
+  const near = s.loiterers.find((l) => {
+    if (l.owner === tank.id) return false;
+    const dx = l.x - tank.x;
+    const dy = l.y - (tank.y - 12);
+    return dx * dx + dy * dy <= LOITER_TRIGGER * LOITER_TRIGGER;
+  });
+  if (!near) return false;
+  s.loiterers = s.loiterers.filter((l) => l !== near);
+  const owner = s.tanks[near.owner];
+  const path: number[] = [];
+  const tx = tank.x;
+  const ty = tank.y - 16;
+  for (let k = 0; k <= 20; k++) path.push(near.x + ((tx - near.x) * k) / 20, near.y + ((ty - near.y) * k) / 20);
+  let outcome: 'hit' | 'jammed' | 'shot' = 'hit';
+  if (tank.ciws && s.rng.next() < CIWS_CHANCE) outcome = 'shot';
+  else if (jammerRadius(tank) > 0 && s.rng.next() < JAM_CRASH_CHANCE) outcome = 'jammed';
+  events.push({ e: 'loiterStrike', id: near.id, owner: near.owner, path, outcome });
+  if (outcome !== 'hit') return false;
+  const wasAlive = s.tanks.map((t) => t.alive);
+  const hit = directHit(LOITER_WARHEAD, tank.cls, 'top', 1, 'jackal');
+  explode(s, owner, 'ap', LOITER_WARHEAD, tx, ty, { tankId: tank.id, damage: hit.damage, face: 'top', mult: hit.mult }, false, events);
+  settleAll(s, events);
+  s.tanks.forEach((t, i) => {
+    if (wasAlive[i] && !t.alive) {
+      events.push({ e: 'destroyed', tank: t.id });
+      if (t.id !== owner.id) addCredits(s, owner.id, ECONOMY.kill, 'kill', events);
+    }
+  });
+  updateSightings(s);
+  if (checkRoundEnd(s, events)) return true;
+  if (!tank.alive) {
+    nextTurn(s, events);
+    return true;
+  }
+  return false;
+}
+
 function snapshotColumns(t: Terrain, c0: number, c1: number): { c0: number; c1: number; cells: Uint8Array } {
   const a = Math.max(0, c0);
   const b = Math.min(COLS, c1);
@@ -529,12 +636,13 @@ function applyShopCommand(s: MatchState, cmd: Extract<Command, { t: 'buy' | 'sel
   const item = SHOP_BY_ID[cmd.item];
   if (!item) return;
   if (cmd.t === 'buy') {
-    if (p.credits < item.cost || p.inventory[item.id] >= item.limit) return;
-    p.credits -= item.cost;
+    const cost = costFor(item.id, s.setup.classes[cmd.player]);
+    if (p.credits < cost || p.inventory[item.id] >= item.limit) return;
+    p.credits -= cost;
     p.inventory[item.id] += 1;
   } else {
     if (p.inventory[item.id] <= 0) return;
-    p.credits += item.cost;
+    p.credits += costFor(item.id, s.setup.classes[cmd.player]);
     p.inventory[item.id] -= 1;
   }
   events.push({ e: 'shop', player: cmd.player, credits: p.credits, inventory: { ...p.inventory } });
@@ -564,6 +672,7 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       if (moved > 0 || facingBefore !== tank.facing || fall) {
         events.push({ e: 'moved', tank: tank.id, x: tank.x, y: tank.y, fuel: tank.fuel, facing: tank.facing });
       }
+      if (moved > 0 && loiterCheck(s, tank, events)) break;
       if (fall) {
         events.push({ e: 'fell', tank: tank.id, ...fall });
         if (fall.damage > 0) events.push({ e: 'damage', tank: tank.id, amount: fall.damage, hp: tank.hp, source: 'fall' });
@@ -587,7 +696,11 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       break;
     }
     case 'use': {
-      if (cmd.item === 'scan') {
+      if (cmd.item === 'jammer') {
+        if (tank.items.jammer <= 0) break;
+        tank.jammerOn = !tank.jammerOn;
+        events.push({ e: 'jammer', tank: tank.id, on: tank.jammerOn });
+      } else if (cmd.item === 'scan') {
         if (tank.items.scan <= 0 || tank.usedScanThisTurn) break;
         tank.items.scan -= 1;
         tank.usedScanThisTurn = true;
@@ -614,12 +727,53 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       break;
     }
     case 'drone': {
-      if (tank.items.drone <= 0 || tank.usedDroneThisTurn || !Array.isArray(cmd.inputs)) break;
-      tank.items.drone -= 1;
-      tank.usedDroneThisTurn = true;
-      const d = flyDrone(s, tank, cmd.inputs.map((v) => Number(v) || 0));
+      const kind: DroneKind = cmd.kind && cmd.kind in DRONES ? cmd.kind : 'recon';
+      const def = DRONES[kind];
+      if (tank.items[def.item] <= 0 || !Array.isArray(cmd.inputs)) break;
+      if (kind === 'recon' && tank.usedDroneThisTurn) break;
+      if (kind === 'loiter' && s.loiterers.filter((l) => l.owner === tank.id).length >= LOITER_CAP) break;
+      tank.items[def.item] -= 1;
+      if (kind === 'recon') tank.usedDroneThisTurn = true;
+      const drops = Array.isArray(cmd.drops) ? cmd.drops.map((v) => Math.floor(Number(v) || 0)) : [];
+      const d = flyDrone(s, tank, cmd.inputs.map((v) => Number(v) || 0), kind, drops, s.rng);
       for (const id of d.revealed) reveal(s, tank.id, id, s.turnNumber + 2);
-      events.push({ e: 'drone', tank: tank.id, path: d.path, revealed: d.revealed, ended: d.ended ?? 'return' });
+      const bombFlights = d.bombs.map((b) => flyWithBounces(s, tank, { x: b.x, y: b.y, vx: b.vx, vy: b.vy }, DRONE_BOMB, { id: tank.id, frames: 4 }, false));
+      events.push({
+        e: 'drone',
+        tank: tank.id,
+        kind,
+        path: d.path,
+        revealed: d.revealed,
+        ended: d.ended ?? 'return',
+        bombPaths: bombFlights.map((f) => f.path),
+      });
+      if (!def.major) break;
+      const wasAlive = s.tanks.map((t) => t.alive);
+      if (kind === 'strike' && d.ended === 'hit' && d.impact) {
+        const direct =
+          d.impact.tankId !== null
+            ? (() => {
+                const target = s.tanks[d.impact.tankId!];
+                const hit = directHit(DRONE_WARHEAD, target.cls, 'top', 1, 'jackal');
+                return { tankId: target.id, damage: hit.damage, face: 'top' as ArmorFace, mult: hit.mult };
+              })()
+            : null;
+        explode(s, tank, 'ap', DRONE_WARHEAD, d.impact.x, d.impact.y, direct, false, events);
+      }
+      for (const f of bombFlights) if (f.impact) explode(s, tank, 'he', DRONE_BOMB, f.impact.x, f.impact.y, f.direct, false, events);
+      if (kind === 'loiter' && (d.ended === 'parked' || d.ended === 'battery' || d.ended === 'return' || d.ended === 'signal')) {
+        const l: Loiterer = { id: s.nextDroneId++, owner: tank.id, x: d.x, y: d.y, turnsLeft: LOITER_TURNS + 1 };
+        s.loiterers.push(l);
+        events.push({ e: 'loiterPlaced', id: l.id, owner: l.owner, x: l.x, y: l.y });
+      }
+      settleAll(s, events);
+      s.tanks.forEach((t, i) => {
+        if (wasAlive[i] && !t.alive) {
+          events.push({ e: 'destroyed', tank: t.id });
+          if (t.id !== tank.id) addCredits(s, tank.id, ECONOMY.kill, 'kill', events);
+        }
+      });
+      if (!checkRoundEnd(s, events)) nextTurn(s, events);
       break;
     }
     case 'callStrike': {
@@ -660,6 +814,8 @@ export function cloneState(s: MatchState): MatchState {
       row.map((i) => ({ revealedUntil: i.revealedUntil, lastSeen: i.lastSeen ? { ...i.lastSeen } : null, radar: i.radar ? { ...i.radar } : null })),
     ),
     pending: s.pending.map((p) => ({ ...p })),
+    loiterers: s.loiterers.map((l) => ({ ...l })),
+    nextDroneId: s.nextDroneId,
     players: s.players.map((p) => ({ credits: p.credits, inventory: { ...p.inventory }, ready: p.ready })),
     round: s.round,
     scores: [...s.scores],
