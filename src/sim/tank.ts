@@ -2,6 +2,7 @@ import {
   AMMO_ORDER,
   AmmoId,
   ShieldId,
+  StrikeKind,
   DOWNHILL_MULT,
   EDGE_MARGIN,
   FALL_DMG_PER_10,
@@ -36,8 +37,14 @@ export interface Tank {
   /** How many of `parachutes` are bought extras (used last, carried to the next round). */
   chuteExtra: number;
   autoChute: boolean;
-  /** Owned shields and fuel canisters (not yet used). */
-  items: Record<ShieldId | 'fuel', number>;
+  /** Owned gear (not yet used). */
+  items: Record<ShieldId | 'fuel' | 'scan' | 'drone' | StrikeKind, number>;
+  /** Radar is fitted for this round. */
+  radar: boolean;
+  /** Turns this tank has started this round (fire support is locked on the first). */
+  turnsThisRound: number;
+  usedScanThisTurn: boolean;
+  usedDroneThisTurn: boolean;
   /** Active force field. */
   shield: { kind: ShieldId; hp: number } | null;
   usedShieldThisTurn: boolean;
@@ -91,7 +98,11 @@ export function createTank(id: number, cls: TankClassId, x: number, y: number): 
     parachutes: 1,
     chuteExtra: 0,
     autoChute: true,
-    items: { shieldLight: 0, shieldHeavy: 0, deflector: 0, fuel: 0 },
+    items: { shieldLight: 0, shieldHeavy: 0, deflector: 0, fuel: 0, scan: 0, drone: 0, airstrike: 0, rod: 0 },
+    radar: false,
+    turnsThisRound: 0,
+    usedScanThisTurn: false,
+    usedDroneThisTurn: false,
     shield: null,
     usedShieldThisTurn: false,
     usedFuelThisTurn: false,

@@ -299,6 +299,7 @@ describe('ai', () => {
       const me = state.tanks[state.turn];
       const target = state.tanks[1 - state.turn];
       me.hp = target.hp = 1e6;
+      state.intel[me.id][target.id].revealedUntil = 1e9; // this test is about aim, not fog
       for (let k = 0; k < 3; k++) {
         state.turn = me.id;
         const before = target.hp;

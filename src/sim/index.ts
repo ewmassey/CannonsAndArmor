@@ -8,3 +8,4 @@ export * from './damage';
 export * from './match';
 export * from './hash';
 export * from './ai';
+export * from './fog';
