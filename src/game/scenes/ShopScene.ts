@@ -4,6 +4,7 @@ import { Session } from '../session';
 import { sfx } from '../sfx';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES } from '../style';
 import { Button, panel } from '../ui';
+import { textScale } from '../profile';
 
 interface ShopData {
   onClose: () => void;
@@ -118,7 +119,7 @@ export class ShopScene extends Phaser.Scene {
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.objs.push(o), o);
     const W = this.scale.width;
     const H = this.scale.height;
-    const u = DPR * Math.max(0.8, Math.min(1.35, Math.min(W, H) / DPR / 400));
+    const u = DPR * Math.max(0.8, Math.min(1.35, Math.min(W, H) / DPR / 400)) * Math.min(1.12, textScale());
     const s = this.session.state;
     const me = s.players[this.human];
     const foe = 1 - this.human;

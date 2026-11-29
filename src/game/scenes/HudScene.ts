@@ -4,6 +4,7 @@ import { Session } from '../session';
 import { sfx, unlockAudio } from '../sfx';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES, safeInsets } from '../style';
 import { Button, panel } from '../ui';
+import { textScale } from '../profile';
 import type { BattleScene } from './BattleScene';
 
 interface Touch {
@@ -48,6 +49,7 @@ export class HudScene extends Phaser.Scene {
   private btnConfirm!: Button;
   private btnCancel!: Button;
   private scanUntil = 0;
+  private killcam = false;
   private chips = { cw: 0, ch: 0, y: 0, right: 0, gap: 0 };
 
   private btnLeft!: Button;
@@ -154,12 +156,14 @@ export class HudScene extends Phaser.Scene {
     this.battle.events.on('aiThinking', this.onAiThinking, this);
     this.battle.events.on('radio', this.onRadio, this);
     this.battle.events.on('scanFx', this.onScanFx, this);
+    this.battle.events.on('killcam', this.onKillcam, this);
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.layout, this);
       this.battle.events.off('turn', this.onTurn, this);
       this.battle.events.off('aiThinking', this.onAiThinking, this);
       this.battle.events.off('radio', this.onRadio, this);
       this.battle.events.off('scanFx', this.onScanFx, this);
+      this.battle.events.off('killcam', this.onKillcam, this);
     });
 
     this.setupPointers();
@@ -179,7 +183,7 @@ export class HudScene extends Phaser.Scene {
     const B = ins.bottom * DPR;
     const portrait = H > W;
     const css = Math.min(W, H) / DPR;
-    const u = (this.u = DPR * Math.max(0.8, Math.min(1.35, css / 400)) * (portrait ? 0.9 : 1));
+    const u = (this.u = DPR * Math.max(0.8, Math.min(1.35, css / 400)) * (portrait ? 0.9 : 1) * textScale());
     const m = 10 * u;
     const fs = (px: number) => `${Math.round(px * u)}px`;
 
@@ -304,6 +308,10 @@ export class HudScene extends Phaser.Scene {
     this.callout.setText(msg).setColor(PAL.amber).setAlpha(1);
     this.tweens.killTweensOf(this.callout);
     this.tweens.add({ targets: this.callout, alpha: 0, delay: 1600, duration: 600 });
+  }
+
+  private onKillcam(on: boolean): void {
+    this.killcam = on;
   }
 
   private onScanFx(): void {
@@ -502,6 +510,18 @@ export class HudScene extends Phaser.Scene {
         .setFontSize(Math.round(18 * u))
         .setPosition(W / 2 - 230 * u, 16 * u)
         .setText(tg.x === null ? `TAP THE MAP TO MARK ${tg.kind === 'rod' ? 'ROD FROM GOD' : 'AIR STRIKE'} TARGET` : 'TARGET MARKED · CONFIRM? (LANDS NEXT TURN)');
+    }
+    // kill cam letterbox
+    if (this.killcam) {
+      const bar = H * 0.12;
+      g.fillStyle(0x000000, 0.92).fillRect(0, 0, W, bar).fillRect(0, H - bar, W, bar);
+      this.fxText.setFontSize(Math.round(20 * u)).setColor('#ffd36a').setPosition(16 * u, bar * 0.3).setText('▶ KILL CAM');
+      for (const b of [this.btnLeft, this.btnRight, this.btnFire, ...this.nudges]) b.setVisible(false);
+      for (const a of AMMO_ORDER) this.ammoBtns[a]!.setVisible(false);
+      for (const b of [this.btnShield, this.btnFuel, this.btnScan, this.btnDrone, this.btnJammer, this.btnStrike, this.btnRod]) b.setVisible(false);
+      this.aimText.setVisible(false);
+      this.fuelText.setVisible(false);
+      return;
     }
     // satellite sweep
     const left = this.scanUntil - this.time.now;
@@ -710,7 +730,7 @@ export class HudScene extends Phaser.Scene {
     const fr = this.layoutRects.fuel;
     const maxFuel = TANK_CLASSES[cur.cls].fuel;
     this.fuelText.setText(`FUEL ${Math.floor(cur.fuel)}/${maxFuel}`);
-    if (this.battle.droneMode || this.battle.targeting) return;
+    if (this.battle.droneMode || this.battle.targeting || this.killcam) return;
     g.fillStyle(0x0b0d09, 0.85).fillRect(fr.x, fr.y, fr.w, fr.h);
     g.fillStyle(PAL.amberHex, 1).fillRect(fr.x, fr.y, (fr.w * Math.min(cur.fuel, maxFuel)) / maxFuel, fr.h);
     g.lineStyle(1, PAL.hudLine, 0.8).strokeRect(fr.x, fr.y, fr.w, fr.h);

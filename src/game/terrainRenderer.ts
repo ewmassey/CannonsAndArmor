@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { BEDROCK, CELL, COLS, DirtyRect, EMPTY, ROWS, Terrain, WORLD_H, WORLD_W } from '../sim';
+import { BEDROCK, CELL, COLS, CONCRETE, DirtyRect, EMPTY, ROWS, Terrain, WORLD_H, WORLD_W } from '../sim';
+import { THEMES, Theme } from './themes';
 
 /** Draws the simulation's terrain mask into a canvas texture, redrawing only dirty rects. */
 export class TerrainRenderer {
@@ -8,6 +9,11 @@ export class TerrainRenderer {
   private ctx: CanvasRenderingContext2D;
   private img: ImageData;
   private scorch = new Uint8Array(COLS * ROWS);
+  private th: Theme = THEMES.ridgeline;
+
+  setTheme(th: Theme): void {
+    this.th = th;
+  }
 
   constructor(scene: Phaser.Scene) {
     if (scene.textures.exists(this.key)) scene.textures.remove(this.key);
@@ -66,26 +72,32 @@ export class TerrainRenderer {
           let local = 0;
           while (local < 10 && r - local - 1 >= 0 && cells[(r - local - 1) * COLS + c] !== EMPTY) local++;
           const n = hash(c, r);
+          const th = this.th;
           if (v === BEDROCK) {
-            const k = 52 + n * 14;
-            R = k;
-            G = k + 2;
-            B = k + 6;
+            R = th.rock[0] + n * 14;
+            G = th.rock[1] + n * 14;
+            B = th.rock[2] + n * 14;
+          } else if (v === CONCRETE) {
+            // poured concrete with rebar-dark cracks
+            const crack = (c * 13 + r * 7) % 23 === 0 || (r % 9 === 0 && c % 6 < 4);
+            const k = crack ? 0.62 : 1;
+            R = (th.concrete[0] + n * 10) * k;
+            G = (th.concrete[1] + n * 10) * k;
+            B = (th.concrete[2] + n * 10) * k;
           } else if (local < 2) {
-            // dry grass / topsoil crust
-            R = 78 + n * 16;
-            G = 84 + n * 14;
-            B = 46 + n * 8;
+            R = th.crust[0] + n * 16;
+            G = th.crust[1] + n * 14;
+            B = th.crust[2] + n * 8;
           } else if (local < 6) {
-            R = 104 + n * 14;
-            G = 88 + n * 12;
-            B = 60 + n * 8;
+            R = th.topsoil[0] + n * 14;
+            G = th.topsoil[1] + n * 12;
+            B = th.topsoil[2] + n * 8;
           } else {
             // darken with absolute depth (smooth, no per-column streaks)
             const depth = Math.max(0, Math.min(1, (r * CELL - 520) / 640));
-            R = 112 - depth * 44 + n * 14;
-            G = 92 - depth * 34 + n * 12;
-            B = 64 - depth * 24 + n * 8;
+            R = th.deep[0] + (th.deepDark[0] - th.deep[0]) * depth + n * 14;
+            G = th.deep[1] + (th.deepDark[1] - th.deep[1]) * depth + n * 12;
+            B = th.deep[2] + (th.deepDark[2] - th.deep[2]) * depth + n * 8;
             // strata bands
             if ((r + ((c >> 5) & 3)) % 37 < 2) {
               R -= 10;

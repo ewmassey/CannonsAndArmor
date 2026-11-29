@@ -2,11 +2,13 @@ import Phaser from 'phaser';
 import { Session } from '../session';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES } from '../style';
 import { Button } from '../ui';
+import { textScale } from '../profile';
 
 interface RoundEndData {
   winner: number | null;
   scores: number[];
   matchOver: boolean;
+  unlocks?: string[];
 }
 
 export class RoundEndScene extends Phaser.Scene {
@@ -18,7 +20,7 @@ export class RoundEndScene extends Phaser.Scene {
     const session = this.registry.get('session') as Session;
     const W = this.scale.width;
     const H = this.scale.height;
-    const u = DPR * Math.max(0.8, Math.min(1.4, Math.min(W, H) / DPR / 400));
+    const u = DPR * Math.max(0.8, Math.min(1.4, Math.min(W, H) / DPR / 400)) * textScale();
     this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.8).setOrigin(0).setInteractive();
 
     const color = data.winner === null ? PAL.hudText : PAL.teamCss[data.winner];
@@ -46,7 +48,16 @@ export class RoundEndScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const by = H / 2 + 70 * u;
+    if (data.unlocks?.length) {
+      this.add
+        .text(W / 2, H / 2 + 34 * u, `NEW CAMO UNLOCKED: ${data.unlocks.join(', ').toUpperCase()}`, {
+          fontFamily: FONT_MONO,
+          fontSize: `${Math.round(15 * u)}px`,
+          color: '#9bdc7a',
+        })
+        .setOrigin(0.5);
+    }
+    const by = H / 2 + 80 * u;
     if (data.matchOver) {
       new Button(this, W / 2 - 110 * u, by, { w: 190 * u, h: 50 * u, label: 'REMATCH', stroke: PAL.amberHex, onClick: () => this.rematch(session) });
       new Button(this, W / 2 + 110 * u, by, { w: 190 * u, h: 50 * u, label: 'MENU', onClick: () => this.toMenu() });
@@ -62,7 +73,7 @@ export class RoundEndScene extends Phaser.Scene {
   }
 
   private rematch(old: Session): void {
-    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: old.setup.classes }, old.ai);
+    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: old.setup.classes, map: old.setup.map }, old.ai);
     this.registry.set('session', session);
     this.scene.stop('Hud');
     this.scene.stop('Battle');

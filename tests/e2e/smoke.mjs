@@ -214,6 +214,9 @@ async function run(name, ctxOpts) {
       s.send({ t: 'fire', ammo: 'standard', angle: 0, power: 40 });
     });
   }
+  await page.waitForFunction(() => window.__cna.game.scene.getScene('Hud').killcam, null, { timeout: 45000, polling: 50 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${shots}${name}-6b-killcam.png` });
   await page.waitForFunction(() => window.__cna.game.scene.isActive('RoundEnd'), null, { timeout: 45000 });
   await page.waitForTimeout(500);
   await page.keyboard.press('Enter');
