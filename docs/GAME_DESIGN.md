@@ -453,7 +453,7 @@ game is the only option that covers all of those with one codebase and no app st
 |---|---|---|
 | **M1: Playable core** | 1 map (Ridgeline), 2 tanks (Bulwark, Jackal), Standard/HE/AP, wind, destructible terrain, fuel movement, parachutes, fall damage, pass-and-play 1v1, deployed to a public link | Play a full match against a friend on one phone |
 | **M2: Depth** ✅ | Credits and shop between rounds, force fields (light/heavy/deflector), armor facing and ricochets, Cluster and Earthmover, all 4 classes (Hornet has a placeholder **sensor suite** perk until drones arrive), AI opponent with 3 levels that shops and raises shields | Out-think the AI: flank for rear hits, lob onto roofs, outspend it |
-| **M3: Fog & fire support** | Fog of war, ghost markers, muzzle flash, sound bearing, smoke, flares, satellite scan, air strikes with full animation | Hunt hidden enemies and call in a jet |
+| **M3: Fog & fire support** ✅ | Fog of war, last-seen ghosts, muzzle-flash reveal, satellite scan, recon drone (thermal camera view), radar, Air Strike and Rod from God with full animations; AI plays by the same fog rules | Hunt hidden enemies and call in a jet or an orbital rod |
 | **M3.5: Drone warfare** | Recon, Strike, Bomber and Loitering drones, the drone feed overlay, EW jammer, flak, CIWS, Hornet class drone perks | Fight a drone-versus-counter-drone duel |
 | **M4: Polish & content** | More maps, more AI behaviors, cosmetics and progression, replays and kill cams | — |
 | **M5: Online (last)** | Invite-link rooms, live then async 1v1, reconnecting, server-checked replays; optional app-store builds | Send a link to a friend on Android and play |
@@ -480,5 +480,10 @@ All the open questions from v0.1 have been answered (2026-11-29):
 | 13 | Roadmap | **Multiplayer last**, after all single-player content |
 | 14 | Shop | **Between rounds only** (no mid-round field resupply) |
 | 15 | Armor UI | Hit callouts ("ROOF HIT ×1.4", "RICOCHET") plus an aim hint showing which face points at you |
+| 16 | Fog of war | Hidden enemies show a fading **LAST SEEN** ghost; firing reveals you through the enemy's next turn |
+| 17 | Recon | **Satellite Scan** (₵450, whole map, this turn + next), **Recon Drone** (₵150, steer 6 s, reveals 300u around its path), **Radar** (₵200, a rough blip every turn for one round). Scan and drone are free actions. Smoke and flares dropped for now |
+| 18 | Air Strike | **₵900**, once per round; precise but scattered: 6 bombs within ~±90u of the mark |
+| 19 | Rod from God | New. **₵1200**, once per round; exact, 120 damage, tiny splash, deep narrow crater |
+| 20 | Fire-support timing | Not on your first turn of a round; you mark a target on the map and it lands at the start of your next turn; everyone sees the marker |
 
 New open questions get added here as they come up during prototyping.

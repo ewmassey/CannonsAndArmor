@@ -9,9 +9,20 @@ import {
   SHIELDS,
   SHIELD_RADIUS,
   ShieldId,
+  DRONE_FRAMES,
+  DRONE_RANGE,
+  DRONE_REVEAL,
+  DroneState,
+  StrikeKind,
+  droneStep,
+  isVisible,
   planDrive,
+  planRecon,
   planShield,
   planShot,
+  planStrike,
+  startDrone,
+  surfaceY,
   TANK_CLASSES,
   TANK_H,
   WORLD_H,
@@ -69,6 +80,23 @@ export class BattleScene extends Phaser.Scene {
   private tracer!: Phaser.GameObjects.Graphics;
   /** Each tank's most recent shell path, drawn faintly to help adjust aim. */
   private lastPaths: (number[] | null)[] = [null, null];
+  /** The human player on this device (-1 = AI vs AI: show everything). */
+  viewer = -1;
+  private fogG!: Phaser.GameObjects.Graphics;
+  private ghosts: Phaser.GameObjects.Image[] = [];
+  private ghostLabels: Phaser.GameObjects.Text[] = [];
+  private markerLabels = new Map<number, Phaser.GameObjects.Text>();
+  /** Live recon-drone flight (the human steering it). */
+  droneMode: { d: DroneState; inputs: number[]; sprite: Phaser.GameObjects.Image; acc: number; fx: boolean } | null = null;
+  /** World point the player's finger is steering the drone toward. */
+  droneSteer: { x: number; y: number } | null = null;
+  /** Picking a target for fire support. */
+  targeting: { kind: StrikeKind; x: number | null } | null = null;
+  private localDrone = false;
+  /** Scores as shown (updated when the round-end animation plays, not before). */
+  displayScores: number[] = [0, 0];
+  /** Tap-to-skip: speeds up the current animation. */
+  private fast = false;
 
   constructor() {
     super('Battle');
@@ -91,6 +119,17 @@ export class BattleScene extends Phaser.Scene {
     this.preview = this.add.graphics().setDepth(20);
     this.overlay = this.add.graphics().setDepth(30);
     this.tracer = this.add.graphics().setDepth(21);
+    this.fogG = this.add.graphics().setDepth(29);
+    this.viewer = this.session.ai.findIndex((a) => a == null);
+    this.displayScores = [...this.session.state.scores];
+    this.ghosts = [];
+    this.ghostLabels = [];
+    this.markerLabels = new Map();
+    this.droneMode = null;
+    this.droneSteer = null;
+    this.targeting = null;
+    this.localDrone = false;
+    this.fast = false;
 
     this.smokeFx = this.add.particles(0, 0, 'smoke', {
       emitting: false,
@@ -183,13 +222,34 @@ export class BattleScene extends Phaser.Scene {
         resolve();
         return;
       }
+      // Resolve when the pan completes, or after its duration if another camera move interrupts it.
+      let done = false;
+      const finish = () => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      };
       cam.pan(x, y, duration, 'Sine.easeInOut', true, (_c: Phaser.Cameras.Scene2D.Camera, p: number) => {
-        if (p >= 1) resolve();
+        if (p >= 1) finish();
       });
+      this.time.delayedCall(duration + 80, finish);
     });
   }
 
+  /** Tap to speed through the current animation. */
+  skip(): void {
+    if (!this.session.busy || this.droneMode || this.targeting) return;
+    this.fast = true;
+    this.tweens.timeScale = 5;
+  }
+
+  private get speed(): number {
+    return this.fast ? 5 : 1;
+  }
+
   private wait(ms: number): Promise<void> {
+    ms /= this.speed;
     return new Promise((r) => this.time.delayedCall(ms, r));
   }
 
@@ -211,6 +271,8 @@ export class BattleScene extends Phaser.Scene {
       })
       .catch((err) => console.error(err))
       .finally(() => {
+        this.fast = false;
+        this.tweens.timeScale = 1;
         if (animated && !this.roundOver) this.session.busy = false;
         if (this.pendingAi) {
           this.pendingAi = false;
@@ -267,11 +329,43 @@ export class BattleScene extends Phaser.Scene {
       case 'cluster':
         await this.playCluster(ev.tank, ev.paths);
         break;
+      case 'scan':
+        if (this.viewer < 0 || ev.player === this.viewer) await this.playScan(ev.revealed);
+        else this.events.emit('radio', 'ENEMY SATELLITE PASS — YOU ARE EXPOSED');
+        break;
+      case 'drone':
+        if (this.localDrone && ev.tank === this.viewer) this.localDrone = false;
+        else await this.playDroneReplay(ev.tank, ev.path, ev.revealed);
+        break;
+      case 'strikeMarked': {
+        const label = this.add
+          .text(ev.x, 0, ev.kind === 'rod' ? 'ROD FROM GOD' : 'AIR STRIKE', { fontFamily: FONT_MONO, fontSize: '16px', color: '#ff6b5a', stroke: '#0d0f0b', strokeThickness: 4 })
+          .setOrigin(0.5, 1)
+          .setDepth(31);
+        this.markerLabels.set(ev.player, label);
+        sfx.radio();
+        if (ev.player === this.viewer) {
+          this.events.emit('radio', `${ev.kind === 'rod' ? 'ROD' : 'STRIKE'} CALLED — LANDS NEXT TURN`);
+        } else {
+          this.events.emit('radio', `WARNING: ${ev.kind === 'rod' ? 'ORBITAL STRIKE' : 'AIR STRIKE'} MARKED — MOVE!`);
+          await this.panTo(ev.x, surfaceY(this.session.state.terrain, ev.x) - 150, 700);
+          await this.wait(700);
+        }
+        break;
+      }
+      case 'strikeIncoming':
+        this.markerLabels.get(ev.player)?.destroy();
+        this.markerLabels.delete(ev.player);
+        if (ev.kind === 'rod') await this.playRod(ev.x, ev.paths[0]);
+        else await this.playAirstrike(ev.x, ev.paths);
+        break;
       case 'mound':
         this.playMound(ev);
         await this.wait(350);
         break;
       case 'turnStart': {
+        this.fast = false;
+        this.tweens.timeScale = 1;
         await this.wait(350);
         this.displayTurn = ev.player;
         sfx.radio();
@@ -314,6 +408,7 @@ export class BattleScene extends Phaser.Scene {
         await this.playDestroyed(ev.tank);
         break;
       case 'roundEnd':
+        this.displayScores = [...ev.scores];
         await this.wait(1100);
         this.roundOver = true;
         this.session.busy = true;
@@ -333,6 +428,16 @@ export class BattleScene extends Phaser.Scene {
     }
     this.views = [];
     this.lastPaths = [null, null];
+    for (const l of this.markerLabels.values()) l.destroy();
+    this.markerLabels.clear();
+    for (const gh of this.ghosts) gh.destroy();
+    for (const gl of this.ghostLabels) gl.destroy();
+    this.ghosts = s.tanks.map((t) =>
+      this.add.image(0, 0, `hull_${t.cls}_${t.id}`).setOrigin(0.5, 1).setTint(0x9aa0a6).setAlpha(0).setDepth(9).setFlipX(t.facing === -1),
+    );
+    this.ghostLabels = s.tanks.map(() =>
+      this.add.text(0, 0, 'LAST SEEN', { fontFamily: FONT_MONO, fontSize: '14px', color: '#c9cfd4', stroke: '#0d0f0b', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(31).setVisible(false),
+    );
     this.displayTurn = s.turn;
     this.terrainR.resetScorch();
     this.terrainR.drawAll(s.terrain);
@@ -395,7 +500,7 @@ export class BattleScene extends Phaser.Scene {
     this.following = true;
     cam.startFollow(shell, false, 0.12, 0.12);
     const frames = path.length / 2;
-    const durMs = ((frames - 1) / FPS) * 1000 / PLAYBACK;
+    const durMs = (((frames - 1) / FPS) * 1000) / PLAYBACK / this.speed;
     const marks = [...ev.marks];
     await new Promise<void>((resolve) => {
       const start = this.time.now;
@@ -493,7 +598,7 @@ export class BattleScene extends Phaser.Scene {
     this.following = true;
     cam.startFollow(focus, false, 0.15, 0.15);
     const maxFrames = Math.max(...paths.map((p) => p.length / 2));
-    const durMs = (((maxFrames - 1) / FPS) * 1000) / PLAYBACK;
+    const durMs = (((maxFrames - 1) / FPS) * 1000) / PLAYBACK / this.speed;
     await new Promise<void>((resolve) => {
       const start = this.time.now;
       const tick = () => {
@@ -625,9 +730,17 @@ export class BattleScene extends Phaser.Scene {
     g.clear();
     const z = this.cameras.main.zoom / DPR;
     const sw = 1 / z; // ~1 css px in world units
+    this.stepDrone();
+    this.drawFog(sw);
     for (const t of s.tanks) {
       const v = this.views[t.id];
       if (!v) continue;
+      const seen = this.canSee(t.id);
+      v.root.setVisible(seen || v.wreck);
+      if (!seen && !v.wreck) {
+        v.hint.setVisible(false);
+        continue;
+      }
       const isTurn = t.id === s.turn && s.phase === 'aiming';
       const angle = isTurn ? this.session.aim.angle : t.angle;
       this.setBarrel(v, angle);
@@ -673,7 +786,9 @@ export class BattleScene extends Phaser.Scene {
         if (!p) continue;
         const own = t.id === s.turn;
         g.fillStyle(PAL.team[t.id], own ? 0.55 : 0.3);
-        for (let i = 0; i < p.length / 2; i += 4) g.fillCircle(p[i * 2], p[i * 2 + 1], 2.2 * sw);
+        // an enemy's trail starts 30% in, so it doesn't point straight back at a hidden tank
+        const start = t.id === this.viewer || this.viewer < 0 ? 0 : Math.floor((p.length / 2) * 0.3);
+        for (let i = start; i < p.length / 2; i += 4) g.fillCircle(p[i * 2], p[i * 2 + 1], 2.2 * sw);
       }
     }
     this.drawPreview();
@@ -683,7 +798,7 @@ export class BattleScene extends Phaser.Scene {
     const s = this.session.state;
     const g = this.preview;
     g.clear();
-    if (this.session.busy || s.phase !== 'aiming' || this.session.isAi(s.turn)) return;
+    if (this.session.busy || s.phase !== 'aiming' || this.session.isAi(s.turn) || this.targeting || this.droneMode) return;
     const t = this.session.current;
     const sw = DPR / this.cameras.main.zoom;
     const { angle, power } = this.session.aim;
@@ -721,6 +836,17 @@ export class BattleScene extends Phaser.Scene {
       await this.queue;
       sess.busy = true;
     }
+    const recon = planRecon(sess.state, diff);
+    if (recon) {
+      sess.send(recon);
+      await this.queue;
+      sess.busy = true;
+    }
+    const strike = planStrike(sess.state, diff);
+    if (strike) {
+      sess.send(strike);
+      return;
+    }
     const drive = planDrive(sess.state, diff);
     if (drive) {
       let moved = 0;
@@ -752,6 +878,333 @@ export class BattleScene extends Phaser.Scene {
     sess.aim = { angle: cmd.angle, power: cmd.power };
     await this.wait(250);
     sess.send(cmd);
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Fog of war
+
+  /** Can the person on this device see tank `id` right now? */
+  canSee(id: number): boolean {
+    const s = this.session.state;
+    const t = s.tanks[id];
+    if (!t || this.viewer < 0 || id === this.viewer) return true;
+    if (this.droneMode && this.droneMode.d.revealed.includes(id)) return true;
+    return isVisible(s, this.viewer, t);
+  }
+
+  private drawFog(sw: number): void {
+    const s = this.session.state;
+    const g = this.fogG;
+    g.clear();
+    const t = this.time.now;
+    if (this.viewer >= 0) {
+      const me = s.tanks[this.viewer];
+      const mv = this.views[this.viewer];
+      if (me && mv && !mv.wreck) {
+        // dashed sight ring
+        const r = TANK_CLASSES[me.cls].sight;
+        g.lineStyle(2 * sw, 0xdfe2cc, 0.22);
+        for (let a = 0; a < 64; a += 2) {
+          const a0 = (a / 64) * Math.PI * 2;
+          const a1 = ((a + 1) / 64) * Math.PI * 2;
+          g.beginPath();
+          g.arc(mv.root.x, mv.root.y - 12, r, a0, a1);
+          g.strokePath();
+        }
+      }
+      s.tanks.forEach((e) => {
+        if (e.id === this.viewer) return;
+        const intel = s.intel[this.viewer]?.[e.id];
+        const gh = this.ghosts[e.id];
+        const gl = this.ghostLabels[e.id];
+        const hidden = !this.canSee(e.id) && e.alive;
+        // ghost at last sighting, fading over two of your turns
+        if (gh && gl) {
+          if (hidden && intel?.lastSeen) {
+            const age = s.turnNumber - intel.lastSeen.turn;
+            const a = Math.max(0, 0.55 - age * 0.12);
+            gh.setPosition(intel.lastSeen.x, intel.lastSeen.y).setAlpha(a);
+            gl.setVisible(a > 0.05).setPosition(intel.lastSeen.x, intel.lastSeen.y - 30).setAlpha(a * 1.6);
+            gl.setFontSize(Math.round((14 / this.cameras.main.zoom) * DPR));
+          } else {
+            gh.setAlpha(0);
+            gl.setVisible(false);
+          }
+        }
+        // radar blip
+        if (hidden && intel?.radar) {
+          const pulse = 0.5 + 0.5 * Math.sin(t / 260);
+          g.fillStyle(PAL.amberHex, 0.08 + 0.1 * pulse).fillCircle(intel.radar.x, intel.radar.y - 10, intel.radar.r);
+          g.lineStyle(2 * sw, PAL.amberHex, 0.5 + 0.3 * pulse).strokeCircle(intel.radar.x, intel.radar.y - 10, intel.radar.r);
+          g.fillStyle(PAL.amberHex, 0.9).fillCircle(intel.radar.x, intel.radar.y - 10, 3 * sw);
+        }
+      });
+    }
+    // fire-support markers (visible to everyone)
+    for (const p of s.pending) {
+      const gy = surfaceY(s.terrain, p.x);
+      const pulse = 0.5 + 0.5 * Math.sin(t / 120);
+      g.lineStyle(2 * sw, 0xff3b2f, 0.35 + 0.4 * pulse).lineBetween(p.x, gy - 900, p.x, gy);
+      g.lineStyle(2 * sw, 0xff3b2f, 0.8).strokeCircle(p.x, gy - 2, p.kind === 'rod' ? 26 : 100);
+      g.fillStyle(0xff3b2f, 0.9).fillCircle(p.x, gy - 2, 4 * sw);
+      const label = this.markerLabels.get(p.player);
+      label?.setPosition(p.x, gy - 110).setFontSize(Math.round((16 / this.cameras.main.zoom) * DPR));
+    }
+    // target being picked
+    if (this.targeting && this.targeting.x !== null) {
+      const x = this.targeting.x;
+      const gy = surfaceY(s.terrain, x);
+      g.lineStyle(3 * sw, PAL.amberHex, 0.9).lineBetween(x, gy - 900, x, gy);
+      g.lineStyle(3 * sw, PAL.amberHex, 1).strokeCircle(x, gy - 2, this.targeting.kind === 'rod' ? 26 : 100);
+    }
+    // the drone's reveal radius while flying
+    if (this.droneMode) {
+      const d = this.droneMode.d;
+      g.lineStyle(2 * sw, 0xbfe6ff, 0.35).strokeCircle(d.x, d.y, DRONE_REVEAL);
+    }
+  }
+
+  private async playScan(revealed: number[]): Promise<void> {
+    const cam = this.cameras.main;
+    const s = this.session.state;
+    sfx.ping();
+    this.events.emit('scanFx');
+    const z0 = cam.zoom;
+    cam.pan(WORLD_W / 2, WORLD_H * 0.55, 500 / this.speed, 'Sine.easeInOut');
+    cam.zoomTo(this.clampZoom(0), 500 / this.speed);
+    await this.wait(1300);
+    const g = this.add.graphics().setDepth(32);
+    const sw = DPR / cam.zoom;
+    const labels: Phaser.GameObjects.Text[] = [];
+    for (const id of revealed) {
+      const t = s.tanks[id];
+      g.lineStyle(3 * sw, 0x7dff9a, 1).strokeRect(t.x - 40, t.y - 50, 80, 60);
+      labels.push(
+        this.add
+          .text(t.x, t.y - 56, 'CONTACT', { fontFamily: FONT_MONO, fontSize: `${Math.round((16 / cam.zoom) * DPR)}px`, color: '#7dff9a', stroke: '#0d0f0b', strokeThickness: 4 })
+          .setOrigin(0.5, 1)
+          .setDepth(32),
+      );
+    }
+    await this.wait(1400);
+    g.destroy();
+    for (const l of labels) l.destroy();
+    cam.zoomTo(z0, 500 / this.speed);
+    await this.focusCurrent(500);
+  }
+
+  private async playDroneReplay(tank: number, path: number[], revealed: number[]): Promise<void> {
+    const cam = this.cameras.main;
+    const sprite = this.add.image(path[0], path[1], 'drone').setDepth(23).setScale(1.4);
+    this.following = true;
+    cam.startFollow(sprite, false, 0.15, 0.15);
+    const frames = path.length / 2;
+    const durMs = ((frames / FPS) * 1000) / this.speed;
+    const start = this.time.now;
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        const f = Math.min(frames - 1, Math.floor(((this.time.now - start) / durMs) * frames));
+        sprite.setPosition(path[f * 2], path[f * 2 + 1] + Math.sin(this.time.now / 90) * 1.5);
+        if (f % 10 === 0) sfx.droneWhir();
+        if (f >= frames - 1) {
+          this.events.off('update', tick);
+          resolve();
+        }
+      };
+      this.events.on('update', tick);
+    });
+    cam.stopFollow();
+    this.following = false;
+    this.smokeFx.explode(4, sprite.x, sprite.y);
+    sprite.destroy();
+    if (tank !== this.viewer && revealed.includes(this.viewer)) this.events.emit('radio', 'ENEMY DRONE HAS SPOTTED YOU');
+  }
+
+  private async playAirstrike(x: number, paths: number[][]): Promise<void> {
+    const s = this.session.state;
+    const cam = this.cameras.main;
+    const gy = surfaceY(s.terrain, x);
+    this.events.emit('radio', 'STRIKE INBOUND');
+    sfx.siren();
+    await this.panTo(x, gy - 160, 600);
+    await this.wait(500);
+    const dir = x < WORLD_W / 2 ? 1 : -1;
+    const jetY = gy - 300;
+    const jet = this.add.image(x - dir * 1100, jetY, 'jet').setDepth(24).setFlipX(dir < 0).setScale(2.2);
+    const shadow = this.add.ellipse(jet.x, gy, 150, 14, 0x000000, 0.3).setDepth(8);
+    sfx.jet();
+    const flyMs = 1700 / this.speed;
+    this.tweens.add({
+      targets: jet,
+      x: x + dir * 1100,
+      duration: flyMs,
+      ease: 'Linear',
+      onUpdate: () => shadow.setPosition(jet.x, surfaceY(s.terrain, Math.max(0, Math.min(WORLD_W - 1, jet.x)))),
+      onComplete: () => {
+        jet.destroy();
+        shadow.destroy();
+      },
+    });
+    cam.shake(flyMs, 0.002);
+    await this.wait(1700 / 2 - 150);
+    // release the bombs as the jet passes overhead
+    const drops = paths.map((p, i) => {
+      const end = p.length - 2;
+      const b = this.add.image(p[0] - dir * 40, jetY, 'bomb').setDepth(23).setRotation(Math.PI / 2).setScale(1.4);
+      sfx.whistle(i * 0.09);
+      return this.tween({ targets: b, x: p[end], y: p[end + 1], delay: (i * 90) / this.speed, duration: 520 / this.speed, ease: 'Quad.easeIn' }).then(() => b.destroy());
+    });
+    await Promise.all(drops);
+  }
+
+  private async playRod(x: number, path: number[]): Promise<void> {
+    const cam = this.cameras.main;
+    const end = path.length - 2;
+    const ix = path[end];
+    const iy = path[end + 1];
+    this.events.emit('radio', 'ORBITAL STRIKE');
+    await this.panTo(ix, iy - 200, 600);
+    await this.wait(400);
+    sfx.shriek();
+    const top = cam.worldView.y - 80;
+    const rod = this.add.image(ix, top, 'rod').setOrigin(0.5, 1).setDepth(26).setScale(2.5, 4);
+    const glow = this.add.image(ix, top, 'flash').setDepth(25).setTint(0xcfe8ff).setBlendMode(Phaser.BlendModes.ADD).setScale(1.6);
+    await this.tween({
+      targets: rod,
+      y: iy,
+      duration: 520 / this.speed,
+      ease: 'Quad.easeIn',
+      onUpdate: () => glow.setPosition(ix, rod.y - 20),
+    });
+    rod.destroy();
+    glow.destroy();
+    cam.flash(300, 255, 255, 255);
+    await this.wait(260);
+    sfx.deepBoom();
+    cam.shake(700, 0.022);
+    for (let k = 0; k < 6; k++) this.dustFx.explode(14, ix, iy - k * 30);
+    this.smokeFx.explode(18, ix, iy - 20);
+    this.sparkFx.explode(40, ix, iy);
+    void x;
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Recon drone (player-steered)
+
+  startDroneMode(): void {
+    const s = this.session.state;
+    const me = s.tanks[s.turn];
+    if (this.droneMode || me.items.drone <= 0 || me.usedDroneThisTurn) return;
+    this.session.busy = true;
+    const d = startDrone(me);
+    const sprite = this.add.image(d.x, d.y, 'drone').setDepth(23).setScale(1.6);
+    let fx = false;
+    const cam = this.cameras.main;
+    if (this.game.renderer.type === Phaser.WEBGL && cam.postFX) {
+      // thermal-camera look: monochrome, punchy contrast
+      const cm = cam.postFX.addColorMatrix();
+      cm.grayscale(1);
+      cm.contrast(0.35, true);
+      fx = true;
+    }
+    this.droneMode = { d, inputs: [], sprite, acc: 0, fx };
+    this.droneSteer = null;
+    this.following = true;
+    cam.startFollow(sprite, false, 0.2, 0.2);
+    cam.zoomTo(this.clampZoom(this.baseZoom * 1.1), 300);
+    sfx.droneWhir();
+  }
+
+  /** Fixed 60 Hz steps, independent of the display's refresh rate. */
+  private stepDrone(): void {
+    const m = this.droneMode;
+    if (!m) return;
+    const s = this.session.state;
+    const me = s.tanks[s.turn];
+    m.acc += Math.min(100, this.game.loop.delta);
+    while (m.acc >= 1000 / FPS && !m.d.ended) {
+      m.acc -= 1000 / FPS;
+      let ix = 0;
+      let iy = 0;
+      if (this.droneSteer) {
+        const dx = this.droneSteer.x - m.d.x;
+        const dy = this.droneSteer.y - m.d.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 4) {
+          const k = Math.min(1, len / 60) * 10;
+          ix = Math.round((dx / len) * k);
+          iy = Math.round((dy / len) * k);
+        }
+      }
+      m.inputs.push(ix, iy);
+      droneStep(s, me, m.d, ix, iy);
+      if (m.d.frame % 12 === 0) sfx.droneWhir();
+    }
+    m.sprite.setPosition(m.d.x, m.d.y + Math.sin(this.time.now / 90) * 1.5);
+    if (m.d.ended) this.endDroneMode();
+  }
+
+  /** Battery (0..1) and signal (0..1) for the drone HUD. */
+  droneStatus(): { battery: number; signal: number } | null {
+    const m = this.droneMode;
+    if (!m) return null;
+    const me = this.session.state.tanks[this.session.state.turn];
+    const dist = Math.hypot(m.d.x - me.x, m.d.y - me.y);
+    return { battery: 1 - m.d.frame / DRONE_FRAMES, signal: Math.max(0, 1 - dist / DRONE_RANGE) };
+  }
+
+  endDroneMode(): void {
+    const m = this.droneMode;
+    if (!m) return;
+    this.droneMode = null;
+    this.droneSteer = null;
+    const cam = this.cameras.main;
+    cam.stopFollow();
+    this.following = false;
+    if (m.fx) cam.postFX.clear();
+    if (m.d.ended === 'crash') {
+      this.sparkFx.explode(16, m.d.x, m.d.y);
+      sfx.thud();
+    }
+    const msg = m.d.ended === 'crash' ? 'DRONE LOST' : m.d.ended === 'signal' ? 'SIGNAL LOST' : 'DRONE RECOVERED';
+    this.floatText(m.d.x, m.d.y - 20, msg, '#bfe6ff', 0.9);
+    m.sprite.destroy();
+    this.localDrone = true;
+    this.session.send({ t: 'drone', inputs: m.inputs });
+    cam.zoomTo(this.clampZoom(this.baseZoom), 300);
+    void this.focusCurrent(400);
+    if (this.session.state.phase === 'aiming' && !this.session.isAi(this.session.state.turn)) this.session.busy = false;
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Fire-support targeting
+
+  startTargeting(kind: StrikeKind): void {
+    this.targeting = { kind, x: null };
+    this.session.busy = true;
+    const cam = this.cameras.main;
+    cam.zoomTo(this.clampZoom(0), 400);
+    cam.pan(WORLD_W / 2, WORLD_H * 0.55, 400, 'Sine.easeInOut');
+  }
+
+  setTarget(screenX: number, screenY: number): void {
+    if (!this.targeting) return;
+    const p = this.cameras.main.getWorldPoint(screenX, screenY);
+    this.targeting.x = Math.max(20, Math.min(WORLD_W - 20, Math.round(p.x)));
+    sfx.click();
+  }
+
+  endTargeting(confirm: boolean): void {
+    const tg = this.targeting;
+    if (!tg) return;
+    this.targeting = null;
+    this.cameras.main.zoomTo(this.clampZoom(this.baseZoom), 400);
+    if (confirm && tg.x !== null) {
+      this.session.busy = false;
+      this.session.send({ t: 'callStrike', kind: tg.kind, x: tg.x });
+    } else {
+      void this.focusCurrent(400).then(() => (this.session.busy = false));
+    }
   }
 
   /** HP as currently displayed (lags the sim while a shot is being animated). */

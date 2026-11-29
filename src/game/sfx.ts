@@ -88,6 +88,32 @@ export const sfx = {
     tone({ dur: 0.35, gain: 0.25, freq: 2600, freqEnd: 900, type: 'triangle' });
     burst({ dur: 0.1, gain: 0.3, freq: 5000, freqEnd: 2000, q: 3 });
   },
+  siren(): void {
+    for (let k = 0; k < 3; k++) {
+      tone({ dur: 0.45, gain: 0.12, freq: 520, freqEnd: 880, type: 'sawtooth', delay: k * 0.9 });
+      tone({ dur: 0.45, gain: 0.12, freq: 880, freqEnd: 520, type: 'sawtooth', delay: k * 0.9 + 0.45 });
+    }
+  },
+  jet(): void {
+    burst({ dur: 2.2, gain: 0.5, freq: 400, freqEnd: 3000, q: 0.5 });
+    burst({ dur: 1.4, gain: 0.35, freq: 3000, freqEnd: 300, q: 0.6, delay: 1.0 });
+  },
+  whistle(delay = 0): void {
+    tone({ dur: 0.55, gain: 0.12, freq: 1800, freqEnd: 500, type: 'sine', delay });
+  },
+  shriek(): void {
+    tone({ dur: 0.6, gain: 0.2, freq: 300, freqEnd: 4200, type: 'sawtooth' });
+  },
+  deepBoom(): void {
+    tone({ dur: 1.6, gain: 0.9, freq: 70, freqEnd: 22, type: 'sine' });
+    burst({ dur: 2.2, gain: 0.8, freq: 900, freqEnd: 40, q: 0.4 });
+  },
+  ping(): void {
+    tone({ dur: 0.4, gain: 0.15, freq: 1320, freqEnd: 1300, type: 'sine' });
+  },
+  droneWhir(): void {
+    tone({ dur: 0.15, gain: 0.04, freq: 220, freqEnd: 240, type: 'square' });
+  },
   engine(): void {
     tone({ dur: 0.12, gain: 0.05, freq: 70, freqEnd: 60, type: 'sawtooth' });
   },

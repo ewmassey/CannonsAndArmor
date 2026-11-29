@@ -9,7 +9,7 @@ interface ShopData {
   onClose: () => void;
 }
 
-const CATEGORIES: ShopItem['category'][] = ['Ammo', 'Defense', 'Utility'];
+const CATEGORIES: ShopItem['category'][] = ['Ammo', 'Defense', 'Recon', 'Support'];
 
 /** Between-round armory: short names, tap (or hover) a name for details. AI players shop automatically. */
 export class ShopScene extends Phaser.Scene {
@@ -137,7 +137,7 @@ export class ShopScene extends Phaser.Scene {
 
     // tabs
     const tabY = top + 78 * u;
-    const tw = (pw - 2 * 8 * u) / 3;
+    const tw = (pw - (CATEGORIES.length - 1) * 8 * u) / CATEGORIES.length;
     CATEGORIES.forEach((c, i) => {
       add(
         new Button(this, px + tw / 2 + i * (tw + 8 * u), tabY, {
