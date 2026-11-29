@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
+import type { MapId } from '../sim';
 import { PAL } from './style';
+import { THEMES } from './themes';
 
 // Procedural placeholder art (GDD §7a: weathered, muted, readable silhouettes). No external assets.
 
@@ -232,29 +234,53 @@ export function makeTextures(scene: Phaser.Scene): void {
   });
   g.destroy();
 
-  // Parallax ridgelines, drawn at half resolution.
+  makeRidges(scene, 'ridgeline');
+}
+
+/**
+ * (Re)draw the three parallax ridge layers for a battlefield into the shared texture keys
+ * ridgeFar / ridgeMid / ridgeNear. Only one set exists at a time to save memory on phones.
+ */
+export function makeRidges(scene: Phaser.Scene, map: MapId): void {
+  const th = THEMES[map];
   const layers: [string, string, number, number, number, number][] = [
-    ['ridgeFar', PAL.ridgeFar, 11, 140, 70, 120],
-    ['ridgeMid', PAL.ridgeMid, 23, 90, 55, 190],
-    ['ridgeNear', PAL.ridgeNear, 37, 60, 45, 250],
+    ['ridgeFar', th.ridges[0], 11, 140, 70, 120],
+    ['ridgeMid', th.ridges[1], 23, 90, 55, 190],
+    ['ridgeNear', th.ridges[2], 37, 60, 45, 250],
   ];
-  for (const [key, color, seed, spacing, amp, base] of layers) {
+  const seedOff = MAP_SEED[map];
+  for (const [key, color, seed0, spacing, amp0, base] of layers) {
+    const seed = seed0 + seedOff;
+    const amp = map === 'frozen' ? amp0 * 1.8 : map === 'dust' ? amp0 * 0.6 : amp0;
     canvasTexture(scene, key, 2000, 400, (c) => {
       const f1 = ridge(seed, 2000, spacing, amp);
       const f2 = ridge(seed * 7, 2000, spacing / 5, amp / 5);
+      const yAt = (x: number) => 400 - base - f1(x) - f2(x);
       c.fillStyle = color;
       c.beginPath();
       c.moveTo(0, 400);
-      for (let x = 0; x <= 2000; x += 4) c.lineTo(x, 400 - base - f1(x) - f2(x));
+      for (let x = 0; x <= 2000; x += 4) c.lineTo(x, yAt(x));
       c.lineTo(2000, 400);
       c.closePath();
       c.fill();
-      if (key === 'ridgeMid') {
+      if (map === 'frozen' && key !== 'ridgeNear') {
+        // snowcaps on the peaks
+        c.strokeStyle = 'rgba(245,248,252,0.75)';
+        c.lineWidth = 5;
+        c.beginPath();
+        for (let x = 0; x <= 2000; x += 4) {
+          const y = yAt(x);
+          if (y < 400 - base - amp * 0.4) c.lineTo(x, y + 2);
+          else c.moveTo(x, y + 2);
+        }
+        c.stroke();
+      }
+      if (key === 'ridgeMid' && th.props === 'poles') {
         // utility poles and a ruined structure for a lived-in battlefield
         c.strokeStyle = color;
         c.lineWidth = 2;
         for (let x = 120; x < 2000; x += 260) {
-          const y = 400 - base - f1(x) - f2(x);
+          const y = yAt(x);
           c.beginPath();
           c.moveTo(x, y + 4);
           c.lineTo(x, y - 34);
@@ -263,16 +289,31 @@ export function makeTextures(scene: Phaser.Scene): void {
           c.stroke();
         }
         const bx = 900;
-        const by = 400 - base - f1(bx) - f2(bx);
+        const by = yAt(bx);
         c.fillRect(bx, by - 26, 34, 30);
         c.clearRect(bx + 8, by - 20, 6, 8);
         c.clearRect(bx + 20, by - 20, 6, 8);
         c.fillRect(bx + 26, by - 34, 8, 10);
       }
+      if (th.props === 'ruins' && key !== 'ridgeFar') {
+        // broken buildings along the skyline
+        c.fillStyle = color;
+        for (let bx = 60 + (seed % 50); bx < 1960; bx += 140 + ((bx * 31) % 90)) {
+          const by = yAt(bx + 20);
+          const w = 30 + ((bx * 17) % 40);
+          const h = 30 + ((bx * 13) % 50);
+          c.fillRect(bx, by - h, w, h + 6);
+          // jagged broken roofline
+          c.clearRect(bx + w * 0.55, by - h - 1, w * 0.45, 8 + ((bx * 7) % 14));
+          for (let wy = by - h + 8; wy < by - 6; wy += 12) {
+            for (let wx = bx + 5; wx < bx + w - 8; wx += 10) c.clearRect(wx, wy, 4, 5);
+          }
+        }
+      }
       // haze toward the base
       const gr = c.createLinearGradient(0, 160, 0, 400);
-      gr.addColorStop(0, 'rgba(196,189,164,0)');
-      gr.addColorStop(1, 'rgba(196,189,164,0.35)');
+      gr.addColorStop(0, 'rgba(0,0,0,0)');
+      gr.addColorStop(1, th.haze);
       c.globalCompositeOperation = 'source-atop';
       c.fillStyle = gr;
       c.fillRect(0, 0, 2000, 400);
@@ -280,3 +321,5 @@ export function makeTextures(scene: Phaser.Scene): void {
     });
   }
 }
+
+const MAP_SEED: Record<MapId, number> = { ridgeline: 0, dust: 101, frozen: 202, outskirts: 303 };

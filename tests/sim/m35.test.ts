@@ -194,3 +194,44 @@ function planDroneAttackForced(s: MatchState): Command {
   }
   throw new Error('AI never chose a strike drone');
 }
+
+describe('maps', () => {
+  it('every map spawns both tanks on open ground and lets them drive', async () => {
+    const { MAP_ORDER, moveTank, settleTank } = await import('../../src/sim');
+    for (const map of MAP_ORDER) {
+      for (let seed = 1; seed <= 8; seed++) {
+        const { state } = createMatch({ seed, classes: ['bulwark', 'jackal'], map });
+        applyCommand(state, { t: 'ready', player: 0 });
+        applyCommand(state, { t: 'ready', player: 1 });
+        expect(state.map).toBe(map);
+        for (const t of state.tanks) {
+          t.fuel = 1e9;
+          let moved = 0;
+          for (let i = 0; i < 60; i++) {
+            const m = moveTank(state.terrain, t, t.facing, 2);
+            settleTank(state.terrain, t, 0);
+            if (!m) break;
+            moved += m;
+          }
+          expect(moved, `${map} seed ${seed} tank ${t.id}`).toBeGreaterThanOrEqual(60);
+        }
+      }
+    }
+  });
+  it('random picks a map per round, deterministically', () => {
+    const a = createMatch({ seed: 42, classes: ['bulwark', 'jackal'], map: 'random' }).state;
+    const b = createMatch({ seed: 42, classes: ['bulwark', 'jackal'], map: 'random' }).state;
+    expect(a.map).toBe(b.map);
+    expect(hashState(a)).toBe(hashState(b));
+  });
+  it('concrete rubble survives explosions', async () => {
+    const { CONCRETE, carveCircle } = await import('../../src/sim');
+    const { state } = createMatch({ seed: 3, classes: ['bulwark', 'jackal'], map: 'outskirts' });
+    const idx = state.terrain.cells.findIndex((v) => v === CONCRETE);
+    expect(idx).toBeGreaterThan(-1);
+    const c = idx % 1500;
+    const r = Math.floor(idx / 1500);
+    carveCircle(state.terrain, c * 2, r * 2, 40);
+    expect(state.terrain.cells[idx]).toBe(CONCRETE);
+  });
+});

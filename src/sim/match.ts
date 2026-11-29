@@ -36,7 +36,6 @@ import {
   TankClassId,
   WIND_MAX,
   WIND_MIN,
-  WIND_STEP,
   WORLD_W,
   emptyInventory,
 } from './config';
@@ -56,6 +55,10 @@ import {
   createEmptyTerrain,
   fillTerrain,
   generateHeights,
+  MAPS,
+  MAP_ORDER,
+  MapId,
+  addMapFeatures,
 } from './terrain';
 import { FallResult, Tank, clampAngle, clampPower, createTank, hitbox, moveTank, restingY, settleTank } from './tank';
 import { POWER_TO_SPEED } from './config';
@@ -65,6 +68,8 @@ export type Phase = 'shopping' | 'aiming' | 'roundOver' | 'matchOver';
 export interface MatchSetup {
   seed: number;
   classes: [TankClassId, TankClassId];
+  /** Battlefield; 'random' picks a new one each round. Defaults to Ridgeline. */
+  map?: MapId | 'random';
 }
 
 export interface PlayerState {
@@ -101,6 +106,8 @@ export interface MatchState {
   /** Parked loitering drones waiting to dive on an enemy that drives near. */
   loiterers: Loiterer[];
   nextDroneId: number;
+  /** This round's battlefield. */
+  map: MapId;
   round: number;
   scores: number[];
   turn: number;
@@ -137,7 +144,7 @@ export interface FlightMark {
 }
 
 export type SimEvent =
-  | { e: 'roundStart'; round: number }
+  | { e: 'roundStart'; round: number; map: MapId }
   | { e: 'shop'; player: number; credits: number; inventory: Inventory }
   | { e: 'deploy' }
   | { e: 'turnStart'; player: number; wind: number; turnNumber: number }
@@ -207,6 +214,7 @@ export function createMatch(setup: MatchSetup): { state: MatchState; events: Sim
     pending: [],
     loiterers: [],
     nextDroneId: 1,
+    map: 'ridgeline',
     round: 0,
     scores: [0, 0],
     turn: 0,
@@ -223,15 +231,18 @@ export function createMatch(setup: MatchSetup): { state: MatchState; events: Sim
 /** New battlefield, then the shop. Tanks deploy once both players are ready. */
 function startRound(s: MatchState, events: SimEvent[]): void {
   s.round += 1;
+  const choice = s.setup.map ?? 'ridgeline';
+  s.map = choice === 'random' ? MAP_ORDER[s.rng.int(0, MAP_ORDER.length - 1)] : choice;
   const x0 = s.rng.int(350, 650);
   const x1 = WORLD_W - s.rng.int(350, 650);
-  fillTerrain(s.terrain, generateHeights(s.rng, [x0, x1]));
+  fillTerrain(s.terrain, generateHeights(s.rng, [x0, x1], s.map));
+  addMapFeatures(s.terrain, s.rng, s.map, [x0, x1]);
   s.tanks = [x0, x1].map((x, i) => {
     const t = createTank(i, s.setup.classes[i], x, 0);
     t.y = restingY(s.terrain, x, 0);
     return t;
   });
-  s.wind = s.rng.int(-5, 5);
+  s.wind = s.rng.int(-MAPS[s.map].windStart, MAPS[s.map].windStart);
   s.turn = s.round === 1 ? s.firstPlayer : (s.firstPlayer + s.round - 1) % 2;
   s.turnNumber = 0;
   s.phase = 'shopping';
@@ -239,7 +250,7 @@ function startRound(s: MatchState, events: SimEvent[]): void {
   s.pending = [];
   s.loiterers = [];
   for (const p of s.players) p.ready = false;
-  events.push({ e: 'roundStart', round: s.round });
+  events.push({ e: 'roundStart', round: s.round, map: s.map });
   s.players.forEach((p, i) => events.push({ e: 'shop', player: i, credits: p.credits, inventory: { ...p.inventory } }));
 }
 
@@ -378,7 +389,8 @@ function nextTurn(s: MatchState, events: SimEvent[]): void {
     if (s.tanks[next].alive) break;
   }
   s.turn = next;
-  s.wind = Math.max(WIND_MIN, Math.min(WIND_MAX, s.wind + s.rng.int(-WIND_STEP, WIND_STEP)));
+  const step = MAPS[s.map].windStep;
+  s.wind = Math.max(WIND_MIN, Math.min(WIND_MAX, s.wind + s.rng.int(-step, step)));
   beginTurn(s, events);
 }
 
@@ -806,7 +818,8 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
 /** Deep copy (used for save/restore and determinism tests). */
 export function cloneState(s: MatchState): MatchState {
   return {
-    setup: { seed: s.setup.seed, classes: [...s.setup.classes] as [TankClassId, TankClassId] },
+    setup: { seed: s.setup.seed, classes: [...s.setup.classes] as [TankClassId, TankClassId], map: s.setup.map },
+    map: s.map,
     rng: new Rng(s.rng.state),
     terrain: { cells: new Uint8Array(s.terrain.cells) },
     tanks: s.tanks.map((t) => ({ ...t, ammo: { ...t.ammo }, items: { ...t.items }, shield: t.shield ? { ...t.shield } : null })),

@@ -455,7 +455,7 @@ game is the only option that covers all of those with one codebase and no app st
 | **M2: Depth** ✅ | Credits and shop between rounds, force fields (light/heavy/deflector), armor facing and ricochets, Cluster and Earthmover, all 4 classes (Hornet has a placeholder **sensor suite** perk until drones arrive), AI opponent with 3 levels that shops and raises shields | Out-think the AI: flank for rear hits, lob onto roofs, outspend it |
 | **M3: Fog & fire support** ✅ | Fog of war, last-seen ghosts, muzzle-flash reveal, satellite scan, recon drone (thermal camera view), radar, Air Strike and Rod from God with full animations; AI plays by the same fog rules | Hunt hidden enemies and call in a jet or an orbital rod |
 | **M3.5: Drone warfare** ✅ | Strike, Bomber and Loitering drones flown through the thermal feed, EW jammer, CIWS, Flak, Hornet drone perks; AI flies and counters drones | Fight a drone-versus-counter-drone duel |
-| **M4: Polish & content** | More maps, more AI behaviors, cosmetics and progression, replays and kill cams | — |
+| **M4: Polish & content** ✅ | 3 new maps with their own look and weather, kill cam, career stats, camo unlocks, settings (large text, reduce shake) | Pick a battlefield, earn camos |
 | **M5: Online (last)** | Invite-link rooms, live then async 1v1, reconnecting, server-checked replays; optional app-store builds | Send a link to a friend on Android and play |
 ---
 
@@ -488,5 +488,8 @@ All the open questions from v0.1 have been answered (2026-11-29):
 | 21 | Drone warfare | **Strike drone** (₵300, kamikaze, always a roof hit, 45 dmg), **Bomber drone** (₵400, up to 2 bombs per flight; the multi-turn hover from §5d was simplified to one flight), **Loitering drone** (₵450, park it; dives on the first enemy that drives within 120 for 3 turns; max 2). Attack drones end your turn and can cross the whole map; recon drones stay a free action |
 | 22 | Counter-drone | **EW Jammer** (₵250 equipment, toggle; 350u bubble scrambles drones, strike drones may crash; reveals you while on), **CIWS** (₵400, one round, 35% shoot-down per drone), **Flak** shell (₵120, kills loitering drones it passes) |
 | 23 | Hornet | Real perks: drones −30% price, +50% drone range, built-in 200u jammer, gun −25% |
+| 24 | Maps | **Ridgeline**, **Dust Basin** (deep central valley, calm), **Frozen Pass** (high peaks, rock spires, strong wind, snowfall), **Outskirts** (concrete rubble cover, ruined skyline, ash). Pick one or Random each round |
+| 25 | Polish | **Kill cam** slow-motion replay of each round's winning shot; **career stats**; **camo** unlocks by wins (Desert 1, Winter 2, Urban Grey 4, Rust 6, Night Ops 10); **Settings**: sound, **Large Text**, Reduce Screen Shake, fullscreen |
+| 26 | 2v2 / FFA | Deferred: the rules engine assumes two tanks; revisit with online play |
 
 New open questions get added here as they come up during prototyping.

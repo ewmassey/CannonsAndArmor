@@ -40,6 +40,9 @@ import { Session } from '../session';
 import { sfx } from '../sfx';
 import { DPR, FONT_MONO, PAL } from '../style';
 import { TerrainRenderer } from '../terrainRenderer';
+import { THEMES, applySky } from '../themes';
+import { camoById, profile, recordMatch, textScale } from '../profile';
+import { makeRidges } from '../textures';
 
 interface TankView {
   root: Phaser.GameObjects.Container;
@@ -113,6 +116,12 @@ export class BattleScene extends Phaser.Scene {
   private localDrone = false;
   /** Scores as shown (updated when the round-end animation plays, not before). */
   displayScores: number[] = [0, 0];
+  private ridgeImgs: Phaser.GameObjects.Image[] = [];
+  /** Path of the most recent projectile shown (for the kill cam). */
+  private lastProjectile: number[] | null = null;
+  private killPath: number[] | null = null;
+  private humanKills = 0;
+  private weather?: Phaser.GameObjects.Particles.ParticleEmitter;
   /** Tap-to-skip: speeds up the current animation. */
   private fast = false;
 
@@ -127,9 +136,11 @@ export class BattleScene extends Phaser.Scene {
 
     // Parallax ridges (world space, horizontal parallax). The sky is the page's CSS background.
     const ridgeY = WORLD_H * 0.78;
-    this.add.image(-600, ridgeY, 'ridgeFar').setOrigin(0, 1).setScale(2.3).setScrollFactor(0.25, 0.9);
-    this.add.image(-600, ridgeY + 80, 'ridgeMid').setOrigin(0, 1).setScale(2.3).setScrollFactor(0.45, 0.95);
-    this.add.image(-600, ridgeY + 170, 'ridgeNear').setOrigin(0, 1).setScale(2.4).setScrollFactor(0.7, 1);
+    this.ridgeImgs = [
+      this.add.image(-600, ridgeY, 'ridgeFar').setOrigin(0, 1).setScale(2.3).setScrollFactor(0.25, 0.9),
+      this.add.image(-600, ridgeY + 80, 'ridgeMid').setOrigin(0, 1).setScale(2.3).setScrollFactor(0.45, 0.95),
+      this.add.image(-600, ridgeY + 170, 'ridgeNear').setOrigin(0, 1).setScale(2.4).setScrollFactor(0.7, 1),
+    ];
 
     this.terrainR = new TerrainRenderer(this);
     this.add.image(0, 0, this.terrainR.key).setOrigin(0);
@@ -150,6 +161,14 @@ export class BattleScene extends Phaser.Scene {
     this.fast = false;
     this.dropRequested = false;
     this.loiterSprites = new Map();
+    this.lastProjectile = null;
+    this.killPath = null;
+    this.humanKills = 0;
+    // Reduce Screen Shake setting: soften every camera shake.
+    const cam0 = this.cameras.main;
+    const shake = cam0.shake.bind(cam0);
+    cam0.shake = ((duration: number, intensity?: number | Phaser.Math.Vector2, force?: boolean) =>
+      shake(duration, typeof intensity === 'number' && profile().reduceShake ? intensity * 0.2 : intensity, force)) as typeof cam0.shake;
 
     this.smokeFx = this.add.particles(0, 0, 'smoke', {
       emitting: false,
@@ -367,7 +386,11 @@ export class BattleScene extends Phaser.Scene {
           this.sparkFx.explode(12, ex, ey);
           this.floatText(ex, ey - 24, 'JAMMED — DRONE LOST', '#bfe6ff', 1.1);
         }
-        if (ev.bombPaths.length) await this.playCluster(ev.tank, ev.bombPaths, 'bomb');
+        if (ev.kind === 'strike') this.lastProjectile = ev.path.slice(-240);
+        if (ev.bombPaths.length) {
+          this.lastProjectile = ev.bombPaths[ev.bombPaths.length - 1];
+          await this.playCluster(ev.tank, ev.bombPaths, 'bomb');
+        }
         break;
       }
       case 'loiterPlaced': {
@@ -399,6 +422,7 @@ export class BattleScene extends Phaser.Scene {
         const sp = this.loiterSprites.get(ev.id);
         this.loiterSprites.delete(ev.id);
         const p = ev.path;
+        this.lastProjectile = p;
         const dive = sp ?? this.add.image(p[0], p[1], 'droneLoiter').setDepth(23).setScale(1.5);
         dive.setVisible(true);
         this.events.emit('radio', ev.owner === this.viewer ? 'LOITERING DRONE ENGAGING' : 'INCOMING DRONE!');
@@ -435,6 +459,7 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
       case 'strikeIncoming':
+        this.lastProjectile = ev.paths[Math.floor(ev.paths.length / 2)];
         this.markerLabels.get(ev.player)?.destroy();
         this.markerLabels.delete(ev.player);
         if (ev.kind === 'rod') await this.playRod(ev.x, ev.paths[0]);
@@ -449,6 +474,7 @@ export class BattleScene extends Phaser.Scene {
         this.tweens.timeScale = 1;
         await this.wait(350);
         this.displayTurn = ev.player;
+        if (this.weather) this.weather.accelerationX = ev.wind * 6;
         sfx.radio();
         this.events.emit('turn', ev);
         await this.focusCurrent(700);
@@ -486,15 +512,25 @@ export class BattleScene extends Phaser.Scene {
         await this.playFall(ev);
         break;
       case 'destroyed':
+        if (ev.tank !== this.viewer) this.humanKills += 1;
+        this.killPath = this.lastProjectile;
         await this.playDestroyed(ev.tank);
         break;
-      case 'roundEnd':
+      case 'roundEnd': {
+        if (ev.winner !== null && this.killPath) await this.playKillCam(this.killPath);
+        this.killPath = null;
         this.displayScores = [...ev.scores];
-        await this.wait(1100);
+        await this.wait(900);
         this.roundOver = true;
         this.session.busy = true;
-        this.scene.launch('RoundEnd', { winner: ev.winner, scores: ev.scores, matchOver: this.session.state.phase === 'matchOver' });
+        const matchOver = this.session.state.phase === 'matchOver';
+        let unlocks: string[] = [];
+        if (matchOver && this.viewer >= 0) {
+          unlocks = recordMatch(ev.winner === this.viewer, ev.scores[this.viewer], this.humanKills).map((c) => c.name);
+        }
+        this.scene.launch('RoundEnd', { winner: ev.winner, scores: ev.scores, matchOver, unlocks });
         break;
+      }
       default:
         break;
     }
@@ -522,6 +558,13 @@ export class BattleScene extends Phaser.Scene {
       this.add.text(0, 0, 'LAST SEEN', { fontFamily: FONT_MONO, fontSize: '14px', color: '#c9cfd4', stroke: '#0d0f0b', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(31).setVisible(false),
     );
     this.displayTurn = s.turn;
+    // battlefield look: sky, ridges, ground palette, weather
+    const th = THEMES[s.map];
+    applySky(th);
+    makeRidges(this, s.map);
+    ['ridgeFar', 'ridgeMid', 'ridgeNear'].forEach((k, i) => this.ridgeImgs[i]?.setTexture(k));
+    this.terrainR.setTheme(th);
+    this.setWeather(th.weather);
     this.terrainR.resetScorch();
     this.terrainR.drawAll(s.terrain);
     for (const t of s.tanks) {
@@ -538,6 +581,11 @@ export class BattleScene extends Phaser.Scene {
       root.add([barrel, turret, hull, chute, bubble]);
       hull.setFlipX(t.facing === -1);
       turret.setFlipX(t.facing === -1);
+      if (t.id === this.viewer) {
+        const tint = camoById(profile().camo).tint;
+        hull.setTint(tint);
+        turret.setTint(tint);
+      }
       const hint = this.add
         .text(t.x, t.y - 70, '', { fontFamily: FONT_MONO, fontSize: '14px', color: '#ffe08a', stroke: '#0d0f0b', strokeThickness: 4 })
         .setOrigin(0.5, 1)
@@ -548,6 +596,101 @@ export class BattleScene extends Phaser.Scene {
     }
     this.cameras.main.centerOn(this.session.current.x, this.session.current.y - 120);
     this.events.emit('round');
+  }
+
+  /** Slow-motion replay of the shot that won the round. */
+  private async playKillCam(path: number[]): Promise<void> {
+    if (path.length < 4) return;
+    const cam = this.cameras.main;
+    this.events.emit('killcam', true);
+    await this.wait(300);
+    const z0 = cam.zoom;
+    cam.zoomTo(this.clampZoom(this.baseZoom * 1.45), 400 / this.speed);
+    const shell = this.add.image(path[0], path[1], 'shell').setDepth(22).setScale(1.8);
+    const glow = this.add.image(path[0], path[1], 'flash').setDepth(21).setTint(0xffa63d).setBlendMode(Phaser.BlendModes.ADD).setScale(0.8);
+    const trail = this.add.graphics().setDepth(21);
+    this.following = true;
+    cam.startFollow(shell, false, 0.18, 0.18);
+    const frames = path.length / 2;
+    // slow motion, but never longer than ~4.5 s
+    const durMs = Math.min(4500, ((frames / FPS) * 1000) / 0.4) / this.speed;
+    const start = this.time.now;
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        const f = Math.min(frames - 1, ((this.time.now - start) / durMs) * (frames - 1));
+        const i = Math.floor(f);
+        shell.setPosition(path[i * 2], path[i * 2 + 1]);
+        glow.setPosition(shell.x, shell.y);
+        const j = Math.min(frames - 1, i + 1);
+        shell.setRotation(Math.atan2(path[j * 2 + 1] - path[i * 2 + 1], path[j * 2] - path[i * 2]));
+        trail.clear().lineStyle((3 * DPR) / cam.zoom, 0xffd27a, 0.7).beginPath().moveTo(path[0], path[1]);
+        for (let q = 0; q <= i; q += 2) trail.lineTo(path[q * 2], path[q * 2 + 1]);
+        trail.strokePath();
+        if (f >= frames - 1) {
+          this.events.off('update', tick);
+          resolve();
+        }
+      };
+      this.events.on('update', tick);
+    });
+    cam.stopFollow();
+    this.following = false;
+    const ex = shell.x;
+    const ey = shell.y;
+    shell.destroy();
+    glow.destroy();
+    sfx.explosion(45);
+    cam.flash(160, 255, 220, 160);
+    this.sparkFx.explode(30, ex, ey);
+    this.smokeFx.explode(10, ex, ey);
+    await this.wait(1000);
+    trail.destroy();
+    cam.zoomTo(z0, 400 / this.speed);
+    this.events.emit('killcam', false);
+  }
+
+  private setWeather(kind: 'none' | 'snow' | 'dust' | 'ash'): void {
+    this.weather?.destroy();
+    this.weather = undefined;
+    if (kind === 'none') return;
+    const cfg: Record<string, Phaser.Types.GameObjects.Particles.ParticleEmitterConfig> = {
+      snow: {
+        x: { min: -300, max: WORLD_W + 300 },
+        y: -350,
+        lifespan: 16000,
+        speedY: { min: 45, max: 95 },
+        speedX: { min: -25, max: 25 },
+        scale: { min: 0.35, max: 0.8 },
+        alpha: { start: 0.9, end: 0.6 },
+        frequency: 35,
+        quantity: 2,
+      },
+      dust: {
+        x: -300,
+        y: { min: -300, max: WORLD_H - 200 },
+        lifespan: 22000,
+        speedX: { min: 90, max: 170 },
+        speedY: { min: -6, max: 6 },
+        scale: { min: 0.6, max: 1.6 },
+        alpha: { start: 0.22, end: 0 },
+        tint: 0xe8cfa0,
+        frequency: 70,
+      },
+      ash: {
+        x: { min: -300, max: WORLD_W + 300 },
+        y: -300,
+        lifespan: 20000,
+        speedY: { min: 20, max: 45 },
+        speedX: { min: -15, max: 30 },
+        scale: { min: 0.25, max: 0.55 },
+        alpha: { start: 0.7, end: 0.2 },
+        tint: [0x8a8580, 0x6e6a66, 0xd9743a],
+        frequency: 90,
+      },
+    };
+    this.weather = this.add.particles(0, 0, 'dot', cfg[kind]).setDepth(27);
+    // pre-warm so the sky isn't empty at round start
+    this.weather.fastForward(12000);
   }
 
   private updateTilt(id: number): void {
@@ -638,6 +781,7 @@ export class BattleScene extends Phaser.Scene {
     glow.destroy();
     this.tracer.clear();
     this.lastPaths[ev.tank] = path;
+    this.lastProjectile = path;
     if (!ev.impact) {
       this.floatText(Phaser.Math.Clamp(path[path.length - 2], 40, WORLD_W - 40), Phaser.Math.Clamp(path[path.length - 1], 40, WORLD_H - 60), 'OFF MAP', PAL.hudDim);
       await this.wait(500);
@@ -672,6 +816,7 @@ export class BattleScene extends Phaser.Scene {
 
   /** Five bomblets falling at once; the camera follows their centre. */
   private async playCluster(tank: number, paths: number[][], texture = 'shell'): Promise<void> {
+    this.lastProjectile = paths[Math.floor(paths.length / 2)];
     const cam = this.cameras.main;
     const px = DPR / cam.zoom;
     const color = PAL.team[tank];
@@ -794,7 +939,7 @@ export class BattleScene extends Phaser.Scene {
 
   private floatText(x: number, y: number, s: string, color: string, scale = 1): void {
     const t = this.add
-      .text(x, y, s, { fontFamily: FONT_MONO, fontSize: `${Math.round(((24 * scale) / this.cameras.main.zoom) * DPR)}px`, color, stroke: '#111', strokeThickness: 5 })
+      .text(x, y, s, { fontFamily: FONT_MONO, fontSize: `${Math.round(((24 * scale * textScale()) / this.cameras.main.zoom) * DPR)}px`, color, stroke: '#111', strokeThickness: 5 })
       .setOrigin(0.5)
       .setDepth(40);
     this.tweens.add({ targets: t, y: y - 40, alpha: 0, duration: 1400, ease: 'Sine.easeOut', onComplete: () => t.destroy() });
@@ -839,7 +984,7 @@ export class BattleScene extends Phaser.Scene {
       if (showHint) {
         const cls = TANK_CLASSES[t.cls];
         const facingMe = t.facing * (me.x - t.x) > 0;
-        const fs = Math.round((15 / this.cameras.main.zoom) * DPR);
+        const fs = Math.round(((15 * textScale()) / this.cameras.main.zoom) * DPR);
         v.hint
           .setFontSize(fs)
           .setPosition(v.root.x, v.root.y - 52)

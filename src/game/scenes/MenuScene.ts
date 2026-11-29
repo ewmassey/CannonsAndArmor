@@ -1,29 +1,32 @@
 import Phaser from 'phaser';
-import { CLASS_ORDER, DIFFICULTIES, Difficulty, TANK_CLASSES, TankClassId } from '../../sim';
+import { CLASS_ORDER, DIFFICULTIES, Difficulty, MAPS, MAP_ORDER, MapId, TANK_CLASSES, TankClassId } from '../../sim';
+import { CAMOS, camoById, profile, saveProfile, textScale, unlockedCamos } from '../profile';
 import { Session } from '../session';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES, loadPref, savePref } from '../style';
 import { Button } from '../ui';
+import { THEMES, applySky } from '../themes';
+import { makeRidges } from '../textures';
 import { isMuted, setMuted, unlockAudio } from '../sfx';
 
 
 const HOW_TO = [
   'You command ALPHA (blue) against the AI (orange). Win 2 rounds.',
   '',
-  'AIM: drag on the battlefield (direction = angle, length = power),',
-  '     fine-tune with − / +.  DRIVE: hold ◀ ▶ (fuel refills each turn).',
-  'SHOP before each round with credits you earn from turns, hits and kills.',
-  'ARMOR: fronts are thick. Hit the REAR or come down on the ROOF.',
-  '       Shallow hits on thick armor can RICOCHET.',
-  'SHIELDS absorb damage; raise one with the SHIELD button.',
-  'Watch the WIND. Loose ground collapses; a parachute saves you once.',
-  '',
-  'Keys: ←/→ drive · ↑/↓ angle · W/S power · 1-5 ammo · Q shield',
-  '      E fuel · Space fire · pinch / wheel zoom · Esc pause',
+  'AIM: drag on the battlefield (direction = angle, length = power).',
+  'DRIVE: hold ◀ ▶.  SHOP before each round with credits you earn.',
+  'ARMOR: hit the REAR or come down on the ROOF. Shallow hits RICOCHET.',
+  'FOG: enemies outside your sight ring are hidden. Firing reveals you.',
+  'RECON: scan, drones and radar find hidden enemies.',
+  'DRONES: kamikaze, bomber and loiter drones; jammers and CIWS stop them.',
+  'FIRE SUPPORT: mark an Air Strike or Rod from God; it lands next turn.',
+  'Tap during an animation to speed it up.',
 ];
 
 export class MenuScene extends Phaser.Scene {
   private classes: [TankClassId, TankClassId] = ['bulwark', 'jackal'];
   private difficulty: Difficulty = 'regular';
+  private map: MapId | 'random' = 'random';
+  private settings?: Phaser.GameObjects.Container;
   private objs: Phaser.GameObjects.GameObject[] = [];
   private help?: Phaser.GameObjects.Container;
 
@@ -32,9 +35,13 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
+    applySky(THEMES.ridgeline);
+    makeRidges(this, 'ridgeline');
     try {
       const d = localStorage.getItem('cna:difficulty') as Difficulty | null;
       if (d && DIFFICULTIES.includes(d)) this.difficulty = d;
+      const m = localStorage.getItem('cna:map') as MapId | 'random' | null;
+      if (m && (m === 'random' || MAP_ORDER.includes(m))) this.map = m;
     } catch {
       /* no storage */
     }
@@ -50,9 +57,11 @@ export class MenuScene extends Phaser.Scene {
     this.objs = [];
     this.help?.destroy();
     this.help = undefined;
+    this.settings?.destroy();
+    this.settings = undefined;
     const W = this.scale.width;
     const H = this.scale.height;
-    const u = DPR * Math.max(0.75, Math.min(1.5, Math.min(W, H) / DPR / 420));
+    const u = DPR * Math.max(0.75, Math.min(1.5, Math.min(W, H) / DPR / 420)) * Math.min(1.12, textScale());
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.objs.push(o), o);
 
     // Backdrop: ridges over the CSS sky.
@@ -63,7 +72,7 @@ export class MenuScene extends Phaser.Scene {
 
     const title = add(
       this.add
-        .text(W / 2, H * 0.16, 'CANNONS & ARMOR', {
+        .text(W / 2, H * 0.12, 'CANNONS & ARMOR', {
           fontFamily: FONT_HEAD,
           fontSize: `${Math.round(44 * u)}px`,
           color: '#e6e2c8',
@@ -84,7 +93,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     // Player loadouts.
-    const rowY = H * 0.42;
+    const rowY = H * 0.36;
     const colGap = Math.min(W * 0.24, 200 * u);
     for (const p of [0, 1]) {
       const x = W / 2 + (p === 0 ? -colGap : colGap);
@@ -115,8 +124,40 @@ export class MenuScene extends Phaser.Scene {
       const k = 1.6 * u;
       const ty = rowY + 56 * u;
       add(this.add.image(x, ty - 17 * k, cls.id === 'longbow' ? 'barrel_long' : 'barrel').setOrigin(0, 0.5).setScale(k).setRotation(flip ? -Math.PI + 0.5 : -0.5));
-      add(this.add.image(x - (flip ? -1 : 1) * k, ty - 12 * k, `turret_${cls.id}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip));
-      add(this.add.image(x, ty, `hull_${cls.id}_${p}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip));
+      const tint = p === 0 ? camoById(profile().camo).tint : 0xffffff;
+      add(this.add.image(x - (flip ? -1 : 1) * k, ty - 12 * k, `turret_${cls.id}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip).setTint(tint));
+      add(this.add.image(x, ty, `hull_${cls.id}_${p}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip).setTint(tint));
+      if (p === 0) {
+        const camo = camoById(profile().camo);
+        const next = CAMOS.find((c) => c.unlock > profile().stats.wins);
+        add(
+          new Button(this, x, btn.y + 112 * u, {
+            w: 170 * u,
+            h: 34 * u,
+            label: `CAMO: ${camo.name.toUpperCase()}`,
+            size: Math.round(13 * u),
+            font: FONT_MONO,
+            onClick: () => {
+              const list = unlockedCamos();
+              const i = list.findIndex((c) => c.id === profile().camo);
+              profile().camo = list[(i + 1) % list.length].id;
+              saveProfile();
+              this.build();
+            },
+          }),
+        );
+        if (next) {
+          add(
+            this.add
+              .text(x, btn.y + 136 * u, `${next.name.toUpperCase()} UNLOCKS AT ${next.unlock} WIN${next.unlock > 1 ? 'S' : ''}`, {
+                fontFamily: FONT_MONO,
+                fontSize: `${Math.round(10 * u)}px`,
+                color: PAL.hudDim,
+              })
+              .setOrigin(0.5, 0),
+          );
+        }
+      }
       if (p === 1) {
         add(
           new Button(this, x, btn.y + 112 * u, {
@@ -149,7 +190,27 @@ export class MenuScene extends Phaser.Scene {
       );
     }
 
-    const deployY = H * 0.76;
+    const mapLabel = this.map === 'random' ? 'RANDOM' : MAPS[this.map].name.toUpperCase();
+    add(
+      new Button(this, W / 2, rowY + 112 * u, {
+        w: Math.min(190 * u, colGap * 2 - 180 * u),
+        h: 34 * u,
+        label: `MAP: ${mapLabel}`,
+        size: Math.round(12 * u),
+        font: FONT_MONO,
+        onClick: () => {
+          const opts: (MapId | 'random')[] = ['random', ...MAP_ORDER];
+          this.map = opts[(opts.indexOf(this.map) + 1) % opts.length];
+          try {
+            localStorage.setItem('cna:map', this.map);
+          } catch {
+            /* no storage */
+          }
+          this.build();
+        },
+      }),
+    );
+    const deployY = Math.max(H * 0.74, rowY + 180 * u);
     add(
       new Button(this, W / 2, deployY, {
         w: 240 * u,
@@ -161,23 +222,13 @@ export class MenuScene extends Phaser.Scene {
       }),
     );
 
-    const smallY = deployY + 60 * u;
+    const smallY = deployY + 56 * u;
     const sw = 120 * u;
     const opts: { label: string; fn: () => void }[] = [
       { label: 'HOW TO PLAY', fn: () => this.showHelp(u) },
-      {
-        label: `SOUND: ${isMuted() ? 'OFF' : 'ON'}`,
-        fn: () => {
-          setMuted(!isMuted());
-          savePref('muted', isMuted());
-          this.build();
-        },
-      },
+      { label: 'SETTINGS', fn: () => this.showSettings(u) },
+      { label: 'ONLINE: SOON', fn: () => {} },
     ];
-    if (this.scale.fullscreen.available) {
-      opts.push({ label: 'FULLSCREEN', fn: () => (this.scale.isFullscreen ? this.scale.stopFullscreen() : this.scale.startFullscreen()) });
-    }
-    opts.push({ label: 'ONLINE: SOON', fn: () => {} });
     const totalW = opts.length * sw + (opts.length - 1) * 10 * u;
     opts.forEach((o, i) => {
       add(
@@ -194,8 +245,18 @@ export class MenuScene extends Phaser.Scene {
 
     add(
       this.add
-        .text(W - 10 * u, H - 8 * u, 'v0.2 · vs AI', { fontFamily: FONT_MONO, fontSize: `${Math.round(10 * u)}px`, color: PAL.hudDim })
+        .text(W - 10 * u, H - 8 * u, 'v0.4', { fontFamily: FONT_MONO, fontSize: `${Math.round(10 * u)}px`, color: PAL.hudDim })
         .setOrigin(1, 1),
+    );
+    const st = profile().stats;
+    add(
+      this.add
+        .text(10 * u, H - 8 * u, `CAREER  ${st.wins}W · ${st.losses}L · ${st.kills} KILLS`, {
+          fontFamily: FONT_MONO,
+          fontSize: `${Math.round(12 * u)}px`,
+          color: PAL.hudText,
+        })
+        .setOrigin(0, 1),
     );
   }
 
@@ -223,9 +284,76 @@ export class MenuScene extends Phaser.Scene {
     this.help = c;
   }
 
+  private showSettings(u: number): void {
+    const W = this.scale.width;
+    const H = this.scale.height;
+    const c = this.add.container(0, 0);
+    const shade = this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.94).setOrigin(0).setInteractive();
+    c.add(shade);
+    c.add(this.add.text(W / 2, H * 0.18, 'SETTINGS', { fontFamily: FONT_HEAD, fontSize: `${Math.round(30 * u)}px`, color: PAL.hudText }).setOrigin(0.5));
+    const pr = profile();
+    const rows: { label: string; fn: () => void }[] = [
+      {
+        label: `SOUND: ${isMuted() ? 'OFF' : 'ON'}`,
+        fn: () => {
+          setMuted(!isMuted());
+          savePref('muted', isMuted());
+        },
+      },
+      {
+        label: `LARGE TEXT: ${pr.bigText ? 'ON' : 'OFF'}`,
+        fn: () => {
+          pr.bigText = !pr.bigText;
+          saveProfile();
+        },
+      },
+      {
+        label: `REDUCE SCREEN SHAKE: ${pr.reduceShake ? 'ON' : 'OFF'}`,
+        fn: () => {
+          pr.reduceShake = !pr.reduceShake;
+          saveProfile();
+        },
+      },
+    ];
+    if (this.scale.fullscreen.available) {
+      rows.push({ label: 'FULLSCREEN', fn: () => (this.scale.isFullscreen ? this.scale.stopFullscreen() : this.scale.startFullscreen()) });
+    }
+    rows.forEach((r, i) => {
+      c.add(
+        new Button(this, W / 2, H * 0.32 + i * 58 * u, {
+          w: 340 * u,
+          h: 46 * u,
+          label: r.label,
+          size: Math.round(16 * u),
+          font: FONT_MONO,
+          onClick: () => {
+            r.fn();
+            this.time.delayedCall(0, () => {
+              this.build();
+              this.showSettings(DPR * Math.max(0.75, Math.min(1.5, Math.min(W, H) / DPR / 420)) * Math.min(1.12, textScale()));
+            });
+          },
+        }),
+      );
+    });
+    c.add(
+      new Button(this, W / 2, H * 0.32 + rows.length * 58 * u + 16 * u, {
+        w: 180 * u,
+        h: 46 * u,
+        label: 'DONE',
+        stroke: PAL.amberHex,
+        onClick: () => this.time.delayedCall(0, () => this.build()),
+      }),
+    );
+    this.settings = c;
+  }
+
   private start(): void {
     unlockAudio();
-    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: [...this.classes] as [TankClassId, TankClassId] }, [null, this.difficulty]);
+    const session = new Session(
+      { seed: (Math.random() * 2 ** 32) >>> 0, classes: [...this.classes] as [TankClassId, TankClassId], map: this.map },
+      [null, this.difficulty],
+    );
     this.registry.set('session', session);
     this.scene.start('Battle');
   }
