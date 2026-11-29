@@ -107,8 +107,8 @@ export const AMMO: Record<AmmoId, Ammo> = {
   standard: { id: 'standard', name: 'Standard 105', short: 'STD', kind: 'shell', damage: 30, penetration: 40, splash: 15, radius: 30, crater: 28 },
   he: { id: 'he', name: 'High-Explosive', short: 'HE', kind: 'shell', damage: 20, penetration: 15, splash: 40, radius: 65, crater: 55 },
   ap: { id: 'ap', name: 'Armor-Piercing', short: 'AP', kind: 'shell', damage: 55, penetration: 90, splash: 5, radius: 10, crater: 10, ricochetSin: 0.208 },
-  cluster: { id: 'cluster', name: 'Cluster', short: 'CLU', kind: 'cluster', damage: 0, penetration: 0, splash: 0, radius: 0, crater: 0 },
-  earthmover: { id: 'earthmover', name: 'Earthmover', short: 'DIRT', kind: 'dirt', damage: 0, penetration: 0, splash: 0, radius: 55, crater: 0 },
+  cluster: { id: 'cluster', name: 'Cluster', short: 'CLUSTER', kind: 'cluster', damage: 0, penetration: 0, splash: 0, radius: 0, crater: 0 },
+  earthmover: { id: 'earthmover', name: 'Earthmover', short: 'EARTH', kind: 'dirt', damage: 0, penetration: 0, splash: 0, radius: 55, crater: 0 },
 };
 
 /** The five bomblets a Cluster shell releases at the top of its arc. */
@@ -133,8 +133,8 @@ export interface ShieldDef {
 }
 
 export const SHIELDS: Record<ShieldId, ShieldDef> = {
-  shieldLight: { id: 'shieldLight', name: 'Light shield', hp: 25, clusterMult: 1, deflectChance: 0 },
-  shieldHeavy: { id: 'shieldHeavy', name: 'Heavy shield', hp: 60, clusterMult: 1.5, deflectChance: 0 },
+  shieldLight: { id: 'shieldLight', name: 'Light Shield', hp: 25, clusterMult: 1, deflectChance: 0 },
+  shieldHeavy: { id: 'shieldHeavy', name: 'Heavy Shield', hp: 60, clusterMult: 1.5, deflectChance: 0 },
   deflector: { id: 'deflector', name: 'Deflector', hp: 30, clusterMult: 1, deflectChance: 0.4 },
 };
 export const SHIELD_ORDER: ShieldId[] = ['shieldHeavy', 'deflector', 'shieldLight'];
@@ -158,13 +158,13 @@ export interface ShopItem {
 export const SHOP: ShopItem[] = [
   { id: 'he', name: 'High-Explosive', short: 'HE', category: 'Ammo', cost: 150, limit: 3, desc: 'Huge blast that hurts anything nearby and digs big craters. Use when close but not exact.' },
   { id: 'ap', name: 'Armor-Piercing', short: 'AP', category: 'Ammo', cost: 200, limit: 3, desc: 'Tiny blast, massive damage on a DIRECT hit. Rarely bounces off.' },
-  { id: 'cluster', name: 'Cluster', short: 'CLU', category: 'Ammo', cost: 350, limit: 3, desc: 'Splits into 5 bomblets at the top of its arc. Great vs shields.' },
-  { id: 'earthmover', name: 'Earthmover', short: 'DIRT', category: 'Ammo', cost: 150, limit: 3, desc: 'Builds a mound of dirt where it lands: instant cover, or box an enemy in.' },
+  { id: 'cluster', name: 'Cluster', short: 'CLUSTER', category: 'Ammo', cost: 350, limit: 3, desc: 'Splits into 5 bomblets at the top of its arc. Great vs shields.' },
+  { id: 'earthmover', name: 'Earthmover', short: 'EARTH', category: 'Ammo', cost: 150, limit: 3, desc: 'Builds a mound of dirt where it lands: instant cover, or box an enemy in.' },
   { id: 'shieldLight', name: 'Light shield', short: 'LIGHT', category: 'Defense', cost: 150, limit: 3, desc: 'Force field that absorbs 25 damage.' },
   { id: 'shieldHeavy', name: 'Heavy shield', short: 'HEAVY', category: 'Defense', cost: 350, limit: 3, desc: 'Absorbs 60 damage. Weak to Cluster bomblets (+50%).' },
-  { id: 'deflector', name: 'Deflector', short: 'DEFL', category: 'Defense', cost: 500, limit: 3, desc: '40% chance to bend incoming shells away. Absorbs 30 damage.' },
-  { id: 'parachute', name: 'Extra parachute', short: 'CHUTE', category: 'Utility', cost: 75, limit: 2, desc: 'Saves you from one more fall this round (you always get one free).' },
-  { id: 'fuel', name: 'Fuel canister', short: 'FUEL', category: 'Utility', cost: 60, limit: 3, desc: '+50 fuel for one turn. Drive further to flank or escape.' },
+  { id: 'deflector', name: 'Deflector', short: 'DEFLECT', category: 'Defense', cost: 500, limit: 3, desc: '40% chance to bend incoming shells away. Absorbs 30 damage.' },
+  { id: 'parachute', name: 'Parachute', short: 'CHUTE', category: 'Utility', cost: 75, limit: 2, desc: 'Saves you from one more fall this round (you always get one free).' },
+  { id: 'fuel', name: 'Fuel Can', short: 'FUEL', category: 'Utility', cost: 60, limit: 3, desc: '+50 fuel for one turn. Drive further to flank or escape.' },
 ];
 
 export const SHOP_BY_ID = Object.fromEntries(SHOP.map((i) => [i.id, i])) as Record<ItemId, ShopItem>;

@@ -11,7 +11,7 @@ interface ShopData {
 
 const CATEGORIES: ShopItem['category'][] = ['Ammo', 'Defense', 'Utility'];
 
-/** Between-round armory. The human buys here; AI players shop automatically. */
+/** Between-round armory: short names, tap (or hover) a name for details. AI players shop automatically. */
 export class ShopScene extends Phaser.Scene {
   private session!: Session;
   private tab: ShopItem['category'] = 'Ammo';
@@ -20,15 +20,24 @@ export class ShopScene extends Phaser.Scene {
   private aiSummary = '';
   private human = 0;
   private rebuildQueued = false;
+  private deployed = false;
+  private tip?: Phaser.GameObjects.Container;
+  private tipItem: string | null = null;
 
   constructor() {
     super('Shop');
   }
 
   create(data: ShopData): void {
+    // Scene instances are reused between rounds: reset all per-visit state here.
     this.opts = data;
     this.session = this.registry.get('session') as Session;
     this.tab = 'Ammo';
+    this.objs = [];
+    this.rebuildQueued = false;
+    this.deployed = false;
+    this.tip = undefined;
+    this.tipItem = null;
     this.human = this.session.ai.findIndex((a) => a == null);
     if (this.human < 0) this.human = 0;
 
@@ -38,12 +47,12 @@ export class ShopScene extends Phaser.Scene {
       if (!diff) return;
       const counts = new Map<string, number>();
       for (const c of planShop(this.session.state, player, diff)) {
-        if (c.t === 'buy') counts.set(SHOP_BY_ID[c.item].name, (counts.get(SHOP_BY_ID[c.item].name) ?? 0) + 1);
+        if (c.t === 'buy') counts.set(SHOP_BY_ID[c.item].short, (counts.get(SHOP_BY_ID[c.item].short) ?? 0) + 1);
         if (c.t !== 'ready') this.session.send(c);
       }
-      for (const [name, n] of counts) bought.push(n > 1 ? `${n}× ${name}` : name);
+      for (const [name, n] of counts) bought.push(n > 1 ? `${name}×${n}` : name);
     });
-    this.aiSummary = bought.length ? bought.join(', ') : 'nothing';
+    this.aiSummary = bought.length ? bought.join(' · ') : 'NOTHING';
 
     this.build();
     this.scale.on('resize', this.build, this);
@@ -57,15 +66,17 @@ export class ShopScene extends Phaser.Scene {
 
   /** Rebuild on the next tick (never while a button's own handler is running). */
   private requestBuild(): void {
-    if (this.rebuildQueued || !this.scene.isActive()) return;
+    if (this.rebuildQueued || this.deployed) return;
     this.rebuildQueued = true;
     this.time.delayedCall(0, () => {
       this.rebuildQueued = false;
-      this.build();
+      if (!this.deployed) this.build();
     });
   }
 
   private deploy(): void {
+    if (this.deployed) return;
+    this.deployed = true;
     sfx.radio();
     const s = this.session;
     this.scene.stop();
@@ -74,7 +85,34 @@ export class ShopScene extends Phaser.Scene {
     s.ai.forEach((d, p) => d && s.send({ t: 'ready', player: p }));
   }
 
+  private hideTip(): void {
+    this.tip?.destroy();
+    this.tip = undefined;
+    this.tipItem = null;
+  }
+
+  private showTip(item: ShopItem, x: number, y: number, w: number, u: number): void {
+    this.hideTip();
+    this.tipItem = item.id;
+    const pad = 12 * u;
+    const t = this.add.text(pad, pad, item.desc, {
+      fontFamily: FONT_MONO,
+      fontSize: `${Math.round(14 * u)}px`,
+      color: PAL.hudText,
+      wordWrap: { width: w - 2 * pad },
+      lineSpacing: 4 * u,
+    });
+    const h = t.height + 2 * pad;
+    const H = this.scale.height;
+    const top = y + h > H - 8 * u ? y - h - 8 * u : y;
+    const g = this.add.graphics();
+    g.fillStyle(0x1d2418, 0.98).fillRoundedRect(0, 0, w, h, 8);
+    g.lineStyle(2, PAL.amberHex, 1).strokeRoundedRect(0, 0, w, h, 8);
+    this.tip = this.add.container(x, top, [g, t]).setDepth(50);
+  }
+
   private build(): void {
+    this.hideTip();
     for (const o of this.objs) o.destroy();
     this.objs = [];
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.objs.push(o), o);
@@ -85,30 +123,28 @@ export class ShopScene extends Phaser.Scene {
     const me = s.players[this.human];
     const foe = 1 - this.human;
 
-    add(this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.86).setOrigin(0).setInteractive());
-    const pw = Math.min(W - 24 * u, 760 * u);
+    add(this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.88).setOrigin(0).setInteractive()).on('pointerdown', () => this.hideTip());
+    const pw = Math.min(W - 24 * u, 680 * u);
     const px = (W - pw) / 2;
     const top = 14 * u;
 
     const text = (x: number, y: number, str: string, size: number, color = PAL.hudText, font = FONT_MONO) =>
       add(this.add.text(x, y, str, { fontFamily: font, fontSize: `${Math.round(size * u)}px`, color }));
 
-    text(px, top, `ARMORY · ROUND ${s.round}`, 22, PAL.hudText, FONT_HEAD);
-    text(px + pw, top + 2 * u, `₵ ${me.credits}`, 22, PAL.amber, FONT_HEAD).setOrigin(1, 0);
-    const cls = TANK_CLASSES[s.setup.classes[this.human]];
-    text(px, top + 32 * u, `${TEAM_NAMES[this.human]} · ${cls.name.toUpperCase()} — ${cls.perk}`, 12, PAL.teamCss[this.human]);
-    text(px, top + 50 * u, `Enemy intel: ${TEAM_NAMES[foe]} (${TANK_CLASSES[s.setup.classes[foe]].name}) bought ${this.aiSummary}.`, 12, PAL.hudDim).setWordWrapWidth(pw);
+    text(px, top, `ARMORY · ROUND ${s.round}`, 24, PAL.hudText, FONT_HEAD);
+    text(px + pw, top, `₵ ${me.credits}`, 26, PAL.amber, FONT_HEAD).setOrigin(1, 0);
+    text(px, top + 34 * u, `${TEAM_NAMES[foe]} (${TANK_CLASSES[s.setup.classes[foe]].name.toUpperCase()}) BOUGHT: ${this.aiSummary}`, 13, PAL.hudDim);
 
     // tabs
-    const tabY = top + 86 * u;
+    const tabY = top + 78 * u;
     const tw = (pw - 2 * 8 * u) / 3;
     CATEGORIES.forEach((c, i) => {
       add(
         new Button(this, px + tw / 2 + i * (tw + 8 * u), tabY, {
           w: tw,
-          h: 36 * u,
+          h: 40 * u,
           label: c.toUpperCase(),
-          size: Math.round(15 * u),
+          size: Math.round(17 * u),
           onClick: () => {
             this.tab = c;
             this.requestBuild();
@@ -117,56 +153,63 @@ export class ShopScene extends Phaser.Scene {
       );
     });
 
-    // rows
+    // rows: NAME ⓘ   ₵price   −  n/limit  +
     const items = SHOP.filter((i) => i.category === this.tab);
-    const rowY0 = tabY + 30 * u;
-    const footer = 64 * u;
-    const rowH = Math.min(78 * u, (H - rowY0 - footer) / items.length);
+    const rowY0 = tabY + 28 * u;
+    const footer = 70 * u;
+    const rowH = Math.min(66 * u, (H - rowY0 - footer) / items.length);
     const g = add(this.add.graphics());
     items.forEach((item, i) => {
       const y = rowY0 + i * rowH;
+      const cy = y + rowH / 2;
       panel(g, px, y + 4 * u, pw, rowH - 8 * u);
       const owned = me.inventory[item.id];
-      const cy = y + rowH / 2;
-      text(px + 12 * u, y + 8 * u, item.name.toUpperCase(), 15, PAL.hudText, FONT_HEAD);
-      text(px + 12 * u, y + 28 * u, item.desc, 11, PAL.hudDim).setWordWrapWidth(pw - 280 * u).setLineSpacing(-1 * u);
-      text(px + pw - 220 * u, cy, `₵${item.cost}`, 16, PAL.amber).setOrigin(0.5);
-      text(px + pw - 115 * u, cy, `${owned}/${item.limit}`, 16).setOrigin(0.5);
-      const bs = Math.min(44 * u, rowH - 20 * u);
+      const name = text(px + 14 * u, cy, `${item.name.toUpperCase()}  ⓘ`, 19, PAL.hudText, FONT_HEAD).setOrigin(0, 0.5);
+      // tap (phone) or hover (mouse) the name for details
+      name.setInteractive({ useHandCursor: true });
+      const tipAt = () => this.showTip(item, px + 10 * u, y + rowH - 2 * u, Math.min(pw - 20 * u, 520 * u), u);
+      name.on('pointerdown', (p: Phaser.Input.Pointer) => (p.wasTouch && this.tipItem === item.id ? this.hideTip() : tipAt()));
+      name.on('pointerover', (p: Phaser.Input.Pointer) => !p.wasTouch && tipAt());
+      name.on('pointerout', (p: Phaser.Input.Pointer) => !p.wasTouch && this.hideTip());
+
+      text(px + pw - 230 * u, cy, `₵${item.cost}`, 19, PAL.amber, FONT_HEAD).setOrigin(0.5);
+      const bs = Math.min(46 * u, rowH - 16 * u);
       add(
         new Button(this, px + pw - 160 * u, cy, {
           w: bs,
           h: bs,
           label: '−',
           font: FONT_MONO,
-          size: Math.round(20 * u),
+          size: Math.round(22 * u),
           onClick: () => this.session.send({ t: 'sell', player: this.human, item: item.id }),
         }).setEnabled(owned > 0),
       );
+      text(px + pw - 98 * u, cy, `${owned}/${item.limit}`, 18).setOrigin(0.5);
       add(
-        new Button(this, px + pw - 30 * u, cy, {
+        new Button(this, px + pw - 36 * u, cy, {
           w: bs,
           h: bs,
           label: '+',
           font: FONT_MONO,
-          size: Math.round(20 * u),
+          size: Math.round(22 * u),
           onClick: () => this.session.send({ t: 'buy', player: this.human, item: item.id }),
         }).setEnabled(owned < item.limit && me.credits >= item.cost),
       );
     });
 
-    // footer
-    const inv = SHOP.filter((i) => me.inventory[i.id] > 0).map((i) => `${i.short}×${me.inventory[i.id]}`);
-    text(px, H - footer + 12 * u, inv.length ? `Loadout: STD×∞  ${inv.join('  ')}` : 'Loadout: STD×∞ (standard shells only)', 12, PAL.hudText).setWordWrapWidth(pw - 230 * u);
     add(
-      new Button(this, px + pw - 100 * u, H - footer / 2 - 4 * u, {
-        w: 200 * u,
-        h: 48 * u,
+      new Button(this, px + pw - 105 * u, H - footer / 2 - 4 * u, {
+        w: 210 * u,
+        h: 52 * u,
         label: 'DEPLOY ▶',
-        size: Math.round(22 * u),
+        size: Math.round(24 * u),
         stroke: PAL.amberHex,
         onClick: () => this.deploy(),
       }),
     );
+    const inv = SHOP.filter((i) => me.inventory[i.id] > 0).map((i) => `${i.short}×${me.inventory[i.id]}`);
+    text(px, H - footer / 2 - 4 * u, inv.length ? inv.join('  ') : '', 15, PAL.hudText)
+      .setOrigin(0, 0.5)
+      .setWordWrapWidth(pw - 240 * u);
   }
 }
