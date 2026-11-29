@@ -1,0 +1,43 @@
+import Phaser from 'phaser';
+import { Command, MatchSetup, MatchState, SimEvent, Tank, applyCommand, createMatch } from '../sim';
+
+/**
+ * One match on this device. Wraps the deterministic sim: every input goes through `send`, which
+ * records the command log (the future online-multiplayer payload) and broadcasts the resulting events.
+ */
+export class Session extends Phaser.Events.EventEmitter {
+  readonly state: MatchState;
+  readonly log: Command[] = [];
+  /** True while the battle scene is animating a shot or a handoff screen is up. */
+  busy = false;
+  /** Local aim for the current player (sent with the fire command). */
+  aim = { angle: 45, power: 65 };
+  readonly initialEvents: SimEvent[];
+
+  constructor(
+    readonly setup: MatchSetup,
+    readonly handoff: boolean,
+  ) {
+    super();
+    const { state, events } = createMatch(setup);
+    this.state = state;
+    this.initialEvents = events;
+    this.syncAim();
+  }
+
+  get current(): Tank {
+    return this.state.tanks[this.state.turn];
+  }
+
+  syncAim(): void {
+    this.aim = { angle: this.current.angle, power: this.current.power };
+  }
+
+  send(cmd: Command): SimEvent[] {
+    const events = applyCommand(this.state, cmd);
+    if (events.length) this.log.push(cmd);
+    if (events.some((e) => e.e === 'turnStart')) this.syncAim();
+    this.emit('events', events);
+    return events;
+  }
+}
