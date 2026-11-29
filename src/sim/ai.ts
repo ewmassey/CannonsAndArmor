@@ -1,0 +1,137 @@
+import { AmmoId, TANK_CLASSES } from './config';
+import { distToTank } from './damage';
+import type { Command, MatchState } from './match';
+import { simulateShot } from './projectile';
+import { Rng } from './rng';
+import { Tank, clampAngle, moveTank, settleTank } from './tank';
+
+export type Difficulty = 'recruit' | 'regular' | 'veteran';
+
+export const DIFFICULTIES: Difficulty[] = ['recruit', 'regular', 'veteran'];
+
+interface Skill {
+  /** Max aim error in degrees / power points (uniform). */
+  angleErr: number;
+  powerErr: number;
+  /** Candidate drive offsets (world units) to look for a better firing spot. */
+  moves: number[];
+  /** Chance to pick AP / HE when they fit the situation. */
+  useAp: number;
+  useHe: number;
+}
+
+const SKILL: Record<Difficulty, Skill> = {
+  recruit: { angleErr: 3, powerErr: 6, moves: [0], useAp: 0, useHe: 0.15 },
+  regular: { angleErr: 1, powerErr: 3, moves: [0, -50, 50], useAp: 0.5, useHe: 0.4 },
+  veteran: { angleErr: 0, powerErr: 1, moves: [0, -40, 40, -90, 90], useAp: 0.85, useHe: 0.7 },
+};
+
+export interface ShotPlan {
+  angle: number;
+  power: number;
+  /** Distance from the predicted impact to the target hull (0 = direct hit). */
+  miss: number;
+}
+
+/** Best (angle, power) for `shooter` to hit `target`, searched with the real ballistics. */
+export function findShot(s: MatchState, shooter: Tank, target: Tank): ShotPlan {
+  const cls = TANK_CLASSES[shooter.cls];
+  const tanks = s.tanks.map((t) => (t.id === shooter.id ? shooter : t));
+  const towards = target.x >= shooter.x ? 1 : -1;
+  const score = (angle: number, power: number): number => {
+    const r = simulateShot(s.terrain, tanks, shooter, angle, power, s.wind);
+    if (!r.impact) return 1e6;
+    if (r.impact.tankId === target.id) return 0;
+    let miss = distToTank(target, r.impact.x, r.impact.y);
+    // don't blow yourself up
+    if (distToTank(shooter, r.impact.x, r.impact.y) < 70) miss += 400;
+    return miss;
+  };
+  const toAbs = (elev: number, dir: number) => clampAngle(shooter.cls, dir === 1 ? elev : 180 - elev);
+
+  let best = { angle: toAbs(45, towards), power: 60, miss: Infinity };
+  // Coarse grid on the side facing the target (and the other side for very high lobs).
+  for (const dir of [towards, -towards]) {
+    for (let elev = cls.elevMin; elev <= cls.elevMax; elev += 4) {
+      for (let power = 20; power <= cls.maxPower; power += 5) {
+        const angle = toAbs(elev, dir);
+        const m = score(angle, power);
+        if (m < best.miss) best = { angle, power, miss: m };
+      }
+    }
+    if (best.miss < 40) break;
+  }
+  // Refine around the best.
+  const base = { ...best };
+  for (let da = -3; da <= 3; da++) {
+    for (let dp = -4; dp <= 4; dp++) {
+      const angle = clampAngle(shooter.cls, base.angle + da);
+      const power = Math.max(5, Math.min(cls.maxPower, base.power + dp));
+      const m = score(angle, power);
+      if (m < best.miss) best = { angle, power, miss: m };
+    }
+  }
+  return best;
+}
+
+function cloneTank(t: Tank): Tank {
+  return { ...t, ammo: { ...t.ammo } };
+}
+
+/** Pick where to drive (if anywhere): returns the drive command and the tank's expected position. */
+export function planMove(s: MatchState, me: Tank, target: Tank, skill: Skill): { dir: 1 | -1; dist: number } | null {
+  let best: { dir: 1 | -1; dist: number; miss: number } | null = null;
+  for (const off of skill.moves) {
+    const probe = cloneTank(me);
+    if (off !== 0) {
+      const dir: 1 | -1 = off > 0 ? 1 : -1;
+      const moved = moveTank(s.terrain, probe, dir, Math.abs(off));
+      if (moved < Math.abs(off) * 0.5) continue;
+      settleTank(s.terrain, probe, s.wind);
+      if (!probe.alive) continue;
+    }
+    const shot = findShot(s, probe, target);
+    // small preference for staying put
+    const miss = shot.miss + (off === 0 ? 0 : 6);
+    if (!best || miss < best.miss) best = { dir: off >= 0 ? 1 : -1, dist: Math.abs(off), miss };
+    if (shot.miss === 0 && off === 0) break;
+  }
+  if (!best || best.dist === 0) return null;
+  return { dir: best.dir, dist: best.dist };
+}
+
+function aiRng(s: MatchState, salt: number): Rng {
+  // Independent of the match RNG so AI thinking never changes the world's randomness.
+  return new Rng((s.setup.seed ^ Math.imul(s.round * 7919 + s.turnNumber * 104729 + salt, 2654435761)) >>> 0);
+}
+
+/** Choose the shot (with skill-based error) for the current player's tank. */
+export function planShot(s: MatchState, difficulty: Difficulty): Command {
+  const me = s.tanks[s.turn];
+  const target = s.tanks.find((t) => t.id !== me.id && t.alive) ?? s.tanks[1 - me.id];
+  const skill = SKILL[difficulty];
+  const shot = findShot(s, me, target);
+  const rng = aiRng(s, 1);
+  // "Walking in" fire: each shot this round the AI corrects a bit more (like a gunner adjusting).
+  const shotsSoFar = Math.floor((s.turnNumber - 1) / 2);
+  const focus = Math.max(0.35, 1 - shotsSoFar * (difficulty === 'recruit' ? 0.12 : 0.22));
+  const aErr = skill.angleErr * focus;
+  const pErr = skill.powerErr * focus;
+  const angle = clampAngle(me.cls, shot.angle + Math.round(rng.range(-aErr, aErr)));
+  const power = Math.max(5, Math.min(TANK_CLASSES[me.cls].maxPower, shot.power + Math.round(rng.range(-pErr, pErr))));
+
+  let ammo: AmmoId = 'standard';
+  const targetArmor = TANK_CLASSES[target.cls].armor[0];
+  if (shot.miss === 0 && me.ammo.ap > 0 && targetArmor >= 40 && rng.next() < skill.useAp) ammo = 'ap';
+  else if (shot.miss > 0 && shot.miss < 60 && me.ammo.he > 0 && rng.next() < skill.useHe) ammo = 'he';
+  else if (me.ammo.he > 0 && rng.next() < skill.useHe * 0.3) ammo = 'he';
+  return { t: 'fire', ammo, angle, power };
+}
+
+/** Optional drive for the current player's tank. */
+export function planDrive(s: MatchState, difficulty: Difficulty): { dir: 1 | -1; dist: number } | null {
+  const me = s.tanks[s.turn];
+  const target = s.tanks.find((t) => t.id !== me.id && t.alive);
+  if (!target) return null;
+  return planMove(s, me, target, SKILL[difficulty]);
+}

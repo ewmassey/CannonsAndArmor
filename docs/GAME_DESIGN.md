@@ -302,8 +302,8 @@ Air strikes are the most expensive and most spectacular thing in the game.
 
 | Mode | When | Notes |
 |---|---|---|
-| **Skirmish vs AI** | M2 | 1v1 and up to 1v3 |
-| **Pass & Play** | M1 | Same device. When fog of war is on, a "**hand the device to Player 2**" cover screen appears between turns |
+| **Skirmish vs AI** | M1.1 | 1v1 (done), up to 1v3 later |
+| ~~Pass & Play~~ | dropped | Replaced by vs-AI after playtesting: no handing the phone back and forth |
 | **Online, Live** | M4 | Invite link, everyone online at once with turn timers |
 | **Online, Async** | M4.5 | Play your turn whenever you like, within 24 h |
 
@@ -478,5 +478,7 @@ All the open questions from v0.1 have been answered (2026-11-29):
 | 8 | Prototype art | **CC0 placeholders**, with sources listed in `ASSETS.md` |
 | 9 | Setting | **Near-future.** Grounded military, a step beyond today, which explains force fields and drone swarms |
 | 10 | Monetization | **Free, no money.** A game for you and your friends |
+| 11 | Local play | **No pass-and-play.** Play against the AI (added after M1 playtest), or online with a friend on their own device (M4) |
+| 12 | Terrain | Ground with nothing under it **collapses**, and steep walls slump (added after M1 playtest) |
 
 New open questions get added here as they come up during prototyping.

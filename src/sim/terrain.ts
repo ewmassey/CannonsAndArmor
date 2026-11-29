@@ -73,6 +73,11 @@ export function generateHeights(rng: Rng, spawnXs: number[]): number[] {
       heights[i] = heights[i] * (1 - w) + target * w;
     }
   }
+  // Cap slopes so hills stay drivable (~56°): limit how fast the surface may rise per column,
+  // sweeping both ways. This only trims peaks; it never raises the ground.
+  const maxStep = CELL * 1.5;
+  for (let i = 1; i < COLS; i++) heights[i] = Math.max(heights[i], heights[i - 1] - maxStep);
+  for (let i = COLS - 2; i >= 0; i--) heights[i] = Math.max(heights[i], heights[i + 1] - maxStep);
   return heights;
 }
 
@@ -131,4 +136,84 @@ export function carveCircle(t: Terrain, cx: number, cy: number, radius: number):
     }
   }
   return { c0, r0, c1, r1 };
+}
+
+/** Max height difference (in cells) between neighbouring columns before loose dirt slumps. */
+const REPOSE_CELLS = 2;
+
+function columnTop(t: Terrain, c: number): number {
+  let r = 0;
+  while (r < ROWS && t.cells[r * COLS + c] === EMPTY) r++;
+  return r;
+}
+
+/**
+ * Unsupported ground falls: in columns c0..c1, dirt drops onto whatever is below it (caves and
+ * overhangs collapse), then steep walls slump to a drivable angle. Deterministic.
+ * Returns the affected rect, or null if nothing moved.
+ */
+export function collapseTerrain(t: Terrain, c0: number, c1: number): DirtyRect | null {
+  const cells = t.cells;
+  let minRow = ROWS;
+  let maxRow = -1;
+  let minC = COLS;
+  let maxC = -1;
+  const touch = (c: number, r: number) => {
+    if (r < minRow) minRow = r;
+    if (r > maxRow) maxRow = r;
+    if (c < minC) minC = c;
+    if (c > maxC) maxC = c;
+  };
+
+  // 1) Gravity per column.
+  const a = Math.max(0, c0);
+  const b = Math.min(COLS, c1);
+  for (let c = a; c < b; c++) {
+    let w = ROWS - 1; // next free slot from the bottom
+    for (let r = ROWS - 1; r >= 0; r--) {
+      const i = r * COLS + c;
+      const v = cells[i];
+      if (v === BEDROCK) {
+        w = r - 1;
+      } else if (v === DIRT) {
+        if (w !== r) {
+          cells[w * COLS + c] = DIRT;
+          cells[i] = EMPTY;
+          touch(c, r);
+          touch(c, w);
+        }
+        w--;
+      }
+    }
+  }
+
+  // 2) Slump steep walls (angle of repose), spreading a little beyond the crater.
+  const sa = Math.max(1, a - 24);
+  const sb = Math.min(COLS - 1, b + 24);
+  const top = new Int32Array(COLS);
+  for (let c = sa - 1; c <= sb; c++) top[c] = columnTop(t, c);
+  for (let iter = 0; iter < 4000; iter++) {
+    let moved = false;
+    for (let c = sa; c < sb; c++) {
+      // left higher than right?
+      for (const [hi, lo] of [
+        [c, c + 1],
+        [c + 1, c],
+      ]) {
+        if (top[lo] - top[hi] > REPOSE_CELLS && top[hi] < ROWS && cells[top[hi] * COLS + hi] === DIRT) {
+          cells[top[hi] * COLS + hi] = EMPTY;
+          touch(hi, top[hi]);
+          top[hi] += 1;
+          top[lo] -= 1;
+          cells[top[lo] * COLS + lo] = DIRT;
+          touch(lo, top[lo]);
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  if (maxRow < 0) return null;
+  return { c0: minC, r0: minRow, c1: maxC + 1, r1: maxRow + 1 };
 }

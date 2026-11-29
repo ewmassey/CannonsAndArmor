@@ -48,12 +48,18 @@ async function run(name, ctxOpts) {
       return { turn: s.state.turn, phase: s.state.phase, busy: s.busy, aim: s.aim, turnNumber: s.state.turnNumber };
     });
 
-  // Handoff screen at the first turn
-  await page.waitForFunction(() => window.__cna.game.scene.isActive('Handoff'), null, { timeout: 100000 });
-  await page.screenshot({ path: `${shots}${name}-2-handoff.png` });
-  await page.waitForTimeout(350);
-  await page.mouse.click(200, 200);
-  await page.waitForFunction(() => !window.__cna.session.busy, null, { timeout: 100000 });
+  // Wait for the player's turn (the AI may go first).
+  const myTurn = () =>
+    page.waitForFunction(
+      () => {
+        const s = window.__cna.session;
+        return (s.state.turn === 0 && !s.busy && s.state.phase === 'aiming') || s.state.phase !== 'aiming';
+      },
+      null,
+      { timeout: 60000 },
+    );
+  await myTurn();
+  await page.waitForTimeout(300);
 
   // Drag to aim
   const vp = page.viewportSize();
@@ -62,7 +68,7 @@ async function run(name, ctxOpts) {
   const sy = vp.height * 0.55;
   await page.mouse.move(sx, sy);
   await page.mouse.down();
-  const dir = before.turn === 0 ? 1 : -1;
+  const dir = 1; // player (ALPHA) starts on the left
   await page.mouse.move(sx + dir * 80, sy - 90, { steps: 8 });
   await page.mouse.up();
   const aimed = await state();
@@ -88,20 +94,19 @@ async function run(name, ctxOpts) {
     before.turnNumber,
     { timeout: 45000 },
   );
-  await page.waitForFunction(() => window.__cna.game.scene.isActive('Handoff') || window.__cna.game.scene.isActive('RoundEnd'), null, {
-    timeout: 45000,
-  });
-  if (!(await isActive('Handoff')) && !(await isActive('RoundEnd'))) fail(`${name}: no handoff after the shot`);
-  await page.waitForTimeout(350);
-  await page.mouse.click(200, 200);
-  await page.waitForTimeout(1200);
-  await page.screenshot({ path: `${shots}${name}-5-next-turn.png` });
+  // AI turn: it should take its shot and hand control back.
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${shots}${name}-5-enemy-turn.png` });
+  await myTurn();
   const after = await state();
-  if (after.turn === before.turn && after.phase === 'aiming') fail(`${name}: turn did not change`);
+  if (after.phase === 'aiming' && after.turnNumber < before.turnNumber + 2) fail(`${name}: AI did not take its turn`);
+  const aiShots = await page.evaluate(() => window.__cna.session.log.filter((c) => c.t === 'fire').length);
+  if (after.phase === 'aiming' && aiShots < 2) fail(`${name}: expected the AI to fire (fires logged: ${aiShots})`);
+  await page.screenshot({ path: `${shots}${name}-6-back-to-you.png` });
 
   await browser.close();
   if (errors.length) fail(`${name}: console errors:\n${errors.join('\n')}`);
-  console.log(`✓ ${name}: menu → handoff → aim → drive → fire → next turn`);
+  console.log(`✓ ${name}: menu → aim → drive → fire → AI turn → back to player`);
 }
 
 let code = 0;

@@ -95,8 +95,10 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(PAL.gunmetal, 1).fillRect(0, 1, 24, 2);
     g.fillStyle(0x2a2d2f, 1).fillRect(22, 0, 5, 4);
   });
-  gen('shell', 8, 4, () => {
-    g.fillStyle(PAL.shell, 1).fillEllipse(4, 2, 8, 3.5);
+  gen('shell', 14, 7, () => {
+    g.fillStyle(0x15130e, 1).fillEllipse(7, 3.5, 14, 7);
+    g.fillStyle(0xfff3c8, 1).fillEllipse(7.5, 3.5, 11, 4.5);
+    g.fillStyle(0xffffff, 1).fillEllipse(9, 3, 4, 2);
   });
   gen('dot', 8, 8, () => {
     g.fillStyle(0xffffff, 1).fillCircle(4, 4, 4);

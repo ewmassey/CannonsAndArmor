@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { Command, MatchSetup, MatchState, SimEvent, Tank, applyCommand, createMatch } from '../sim';
+import { Command, Difficulty, MatchSetup, MatchState, SimEvent, Tank, applyCommand, createMatch } from '../sim';
 
 /**
  * One match on this device. Wraps the deterministic sim: every input goes through `send`, which
@@ -8,7 +8,7 @@ import { Command, MatchSetup, MatchState, SimEvent, Tank, applyCommand, createMa
 export class Session extends Phaser.Events.EventEmitter {
   readonly state: MatchState;
   readonly log: Command[] = [];
-  /** True while the battle scene is animating a shot or a handoff screen is up. */
+  /** True while the battle scene is animating or the AI is taking its turn. */
   busy = false;
   /** Local aim for the current player (sent with the fire command). */
   aim = { angle: 45, power: 65 };
@@ -16,13 +16,18 @@ export class Session extends Phaser.Events.EventEmitter {
 
   constructor(
     readonly setup: MatchSetup,
-    readonly handoff: boolean,
+    /** Per player: AI difficulty, or null for a human on this device. */
+    readonly ai: (Difficulty | null)[],
   ) {
     super();
     const { state, events } = createMatch(setup);
     this.state = state;
     this.initialEvents = events;
     this.syncAim();
+  }
+
+  isAi(player: number): boolean {
+    return this.ai[player] != null;
   }
 
   get current(): Tank {

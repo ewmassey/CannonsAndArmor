@@ -10,7 +10,7 @@ export const DT = 1 / FPS;
 export const SUBSTEPS = 4;
 
 export const GRAVITY = 600; // units/s^2, downward (+y)
-export const POWER_TO_SPEED = 10; // muzzle speed = power * this
+export const POWER_TO_SPEED = 13; // muzzle speed = power * this (full power reaches across the map)
 export const WIND_ACCEL = 8; // units/s^2 per wind point
 export const WIND_MIN = -10;
 export const WIND_MAX = 10;
@@ -19,7 +19,7 @@ export const MAX_FLIGHT_S = 20;
 
 export const FUEL_PER_UNIT = 0.25; // flat ground
 export const FUEL_TURN_COST = 5;
-export const MAX_SLOPE_RISE = 1.19; // tan(50°): max climb per unit moved
+export const MAX_SLOPE_RISE = 2.05; // ~64°: steepest drivable slope (loose dirt slumps to ~63°)
 export const DOWNHILL_MULT = 0.5;
 export const UPHILL_EXTRA_MULT = 2; // uphill cost = flat * (1 + extra * slopeFraction), up to 3x
 
