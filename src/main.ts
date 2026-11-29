@@ -4,6 +4,7 @@ import { BootScene } from './game/scenes/BootScene';
 import { HudScene } from './game/scenes/HudScene';
 import { MenuScene } from './game/scenes/MenuScene';
 import { RoundEndScene } from './game/scenes/RoundEndScene';
+import { ShopScene } from './game/scenes/ShopScene';
 import { DPR } from './game/style';
 
 // Render at device resolution (capped) and scale the canvas back down with CSS, so text and
@@ -23,7 +24,7 @@ const game = new Phaser.Game({
   fps: { panicMax: 20 },
   render: { antialias: true, powerPreference: 'high-performance' },
   disableContextMenu: true,
-  scene: [BootScene, MenuScene, BattleScene, HudScene, RoundEndScene],
+  scene: [BootScene, MenuScene, BattleScene, HudScene, ShopScene, RoundEndScene],
 });
 
 let pending = 0;

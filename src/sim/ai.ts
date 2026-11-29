@@ -1,5 +1,5 @@
-import { AmmoId, TANK_CLASSES } from './config';
-import { distToTank } from './damage';
+import { AMMO, AmmoId, ItemId, SHIELD_ORDER, SHOP_BY_ID, TANK_CLASSES } from './config';
+import { directHit, distToTank, hitGeometry } from './damage';
 import type { Command, MatchState } from './match';
 import { simulateShot } from './projectile';
 import { Rng } from './rng';
@@ -7,12 +7,20 @@ import { Tank, clampAngle, moveTank, settleTank } from './tank';
 
 export type Difficulty = 'recruit' | 'regular' | 'veteran';
 
+/** Moving more than this (world units) breaks the enemy's walk-in. */
+export const WALK_IN_TOLERANCE = 25;
+/** Error multiplier on the first shot after either tank moves. */
+const RELOCATED_ERROR = 1.35;
+
 export const DIFFICULTIES: Difficulty[] = ['recruit', 'regular', 'veteran'];
 
 interface Skill {
   /** Max aim error in degrees / power points (uniform). */
   angleErr: number;
   powerErr: number;
+  /** How much the error shrinks per repeat shot at a stationary target, and the floor. */
+  focusStep: number;
+  focusMin: number;
   /** Candidate drive offsets (world units) to look for a better firing spot. */
   moves: number[];
   /** Chance to pick AP / HE when they fit the situation. */
@@ -21,9 +29,9 @@ interface Skill {
 }
 
 const SKILL: Record<Difficulty, Skill> = {
-  recruit: { angleErr: 3, powerErr: 6, moves: [0], useAp: 0, useHe: 0.15 },
-  regular: { angleErr: 1, powerErr: 3, moves: [0, -50, 50], useAp: 0.5, useHe: 0.4 },
-  veteran: { angleErr: 0, powerErr: 1, moves: [0, -40, 40, -90, 90], useAp: 0.85, useHe: 0.7 },
+  recruit: { angleErr: 4, powerErr: 8, focusStep: 0.08, focusMin: 0.65, moves: [0], useAp: 0, useHe: 0.15 },
+  regular: { angleErr: 3, powerErr: 6, focusStep: 0.12, focusMin: 0.55, moves: [0, -50, 50], useAp: 0.4, useHe: 0.25 },
+  veteran: { angleErr: 1, powerErr: 2, focusStep: 0.22, focusMin: 0.3, moves: [0, -40, 40, -90, 90], useAp: 0.85, useHe: 0.7 },
 };
 
 export interface ShotPlan {
@@ -38,10 +46,16 @@ export function findShot(s: MatchState, shooter: Tank, target: Tank): ShotPlan {
   const cls = TANK_CLASSES[shooter.cls];
   const tanks = s.tanks.map((t) => (t.id === shooter.id ? shooter : t));
   const towards = target.x >= shooter.x ? 1 : -1;
+  // Lower is better: distance from the target, with direct hits ranked by expected damage
+  // (so a skilled gunner prefers roof and rear hits, and avoids ricochets).
   const score = (angle: number, power: number): number => {
     const r = simulateShot(s.terrain, tanks, shooter, angle, power, s.wind);
     if (!r.impact) return 1e6;
-    if (r.impact.tankId === target.id) return 0;
+    if (r.impact.tankId === target.id) {
+      const g = hitGeometry(target, r.impact.x, r.impact.y, r.impact.vx, r.impact.vy);
+      const hit = directHit(AMMO.standard, target.cls, g.face, g.sin, shooter.cls);
+      return hit.ricochet ? 30 : -hit.damage / 4;
+    }
     let miss = distToTank(target, r.impact.x, r.impact.y);
     // don't blow yourself up
     if (distToTank(shooter, r.impact.x, r.impact.y) < 70) miss += 400;
@@ -59,7 +73,7 @@ export function findShot(s: MatchState, shooter: Tank, target: Tank): ShotPlan {
         if (m < best.miss) best = { angle, power, miss: m };
       }
     }
-    if (best.miss < 40) break;
+    if (best.miss < 0) break;
   }
   // Refine around the best.
   const base = { ...best };
@@ -94,7 +108,7 @@ export function planMove(s: MatchState, me: Tank, target: Tank, skill: Skill): {
     // small preference for staying put
     const miss = shot.miss + (off === 0 ? 0 : 6);
     if (!best || miss < best.miss) best = { dir: off >= 0 ? 1 : -1, dist: Math.abs(off), miss };
-    if (shot.miss === 0 && off === 0) break;
+    if (shot.miss < 0 && off === 0) break;
   }
   if (!best || best.dist === 0) return null;
   return { dir: best.dir, dist: best.dist };
@@ -112,19 +126,25 @@ export function planShot(s: MatchState, difficulty: Difficulty): Command {
   const skill = SKILL[difficulty];
   const shot = findShot(s, me, target);
   const rng = aiRng(s, 1);
-  // "Walking in" fire: each shot this round the AI corrects a bit more (like a gunner adjusting).
-  const shotsSoFar = Math.floor((s.turnNumber - 1) / 2);
-  const focus = Math.max(0.35, 1 - shotsSoFar * (difficulty === 'recruit' ? 0.12 : 0.22));
+  // "Walking in" fire: repeat shots at a target that hasn't moved get more accurate, like a gunner
+  // adjusting. If either tank has moved since, the AI has to find the range again.
+  const sameSpot = Math.abs(target.x - me.walkInX) < WALK_IN_TOLERANCE && Math.abs(me.x - me.walkInSelfX) < WALK_IN_TOLERANCE;
+  const shotsSoFar = sameSpot ? me.walkIn : 0;
+  // Right after someone relocates, the gunner is less sure than on a fresh first shot.
+  const relocated = me.walkIn > 0 && !sameSpot;
+  const focus = relocated ? RELOCATED_ERROR : Math.max(skill.focusMin, 1 - shotsSoFar * skill.focusStep);
   const aErr = skill.angleErr * focus;
   const pErr = skill.powerErr * focus;
   const angle = clampAngle(me.cls, shot.angle + Math.round(rng.range(-aErr, aErr)));
   const power = Math.max(5, Math.min(TANK_CLASSES[me.cls].maxPower, shot.power + Math.round(rng.range(-pErr, pErr))));
 
   let ammo: AmmoId = 'standard';
-  const targetArmor = TANK_CLASSES[target.cls].armor[0];
-  if (shot.miss === 0 && me.ammo.ap > 0 && targetArmor >= 40 && rng.next() < skill.useAp) ammo = 'ap';
-  else if (shot.miss > 0 && shot.miss < 60 && me.ammo.he > 0 && rng.next() < skill.useHe) ammo = 'he';
+  const direct = shot.miss <= 0;
+  if (target.shield && me.ammo.cluster > 0 && rng.next() < skill.useHe) ammo = 'cluster';
+  else if (direct && me.ammo.ap > 0 && rng.next() < skill.useAp) ammo = 'ap';
+  else if (!direct && shot.miss < 60 && me.ammo.he > 0 && rng.next() < skill.useHe) ammo = 'he';
   else if (me.ammo.he > 0 && rng.next() < skill.useHe * 0.3) ammo = 'he';
+  else if (me.ammo.cluster > 0 && rng.next() < skill.useHe * 0.3) ammo = 'cluster';
   return { t: 'fire', ammo, angle, power };
 }
 
@@ -134,4 +154,47 @@ export function planDrive(s: MatchState, difficulty: Difficulty): { dir: 1 | -1;
   const target = s.tanks.find((t) => t.id !== me.id && t.alive);
   if (!target) return null;
   return planMove(s, me, target, SKILL[difficulty]);
+}
+
+/** What the AI buys between rounds (within its credits), ending with 'ready'. */
+export function planShop(s: MatchState, player: number, difficulty: Difficulty): Command[] {
+  const p = s.players[player];
+  const enemy = s.setup.classes[1 - player];
+  let credits = p.credits;
+  const inv = { ...p.inventory };
+  const cmds: Command[] = [];
+  const buy = (item: ItemId, upTo: number) => {
+    const def = SHOP_BY_ID[item];
+    while (inv[item] < Math.min(upTo, def.limit) && credits >= def.cost) {
+      credits -= def.cost;
+      inv[item] += 1;
+      cmds.push({ t: 'buy', player, item });
+    }
+  };
+  const heavyEnemy = TANK_CLASSES[enemy].armor[0] >= 40;
+  if (difficulty === 'recruit') {
+    buy('he', 2);
+  } else if (difficulty === 'regular') {
+    buy('shieldLight', 1);
+    buy(heavyEnemy ? 'ap' : 'he', 1);
+    buy('he', 2);
+    buy('parachute', 1);
+  } else {
+    if (credits >= 900) buy('deflector', 1);
+    buy('shieldHeavy', 1);
+    buy(heavyEnemy ? 'ap' : 'he', 2);
+    buy('cluster', 1);
+    buy('parachute', 1);
+    buy('he', 2);
+  }
+  cmds.push({ t: 'ready', player });
+  return cmds;
+}
+
+/** Raise a force field at the start of the AI's turn if it has one and none is up. */
+export function planShield(s: MatchState, difficulty: Difficulty): Command | null {
+  const me = s.tanks[s.turn];
+  if (difficulty === 'recruit' || me.shield || me.usedShieldThisTurn) return null;
+  const kind = SHIELD_ORDER.find((k) => me.items[k] > 0);
+  return kind ? { t: 'use', item: kind } : null;
 }

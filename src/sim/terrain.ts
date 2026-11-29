@@ -217,3 +217,31 @@ export function collapseTerrain(t: Terrain, c0: number, c1: number): DirtyRect |
   if (maxRow < 0) return null;
   return { c0: minC, r0: minRow, c1: maxC + 1, r1: maxRow + 1 };
 }
+
+/** Add a mound of dirt (Earthmover). Cells inside `keepClear` boxes stay empty. */
+export function addDirtCircle(
+  t: Terrain,
+  cx: number,
+  cy: number,
+  radius: number,
+  keepClear: { x0: number; y0: number; x1: number; y1: number }[],
+): DirtyRect {
+  const c0 = Math.max(0, Math.floor((cx - radius) / CELL));
+  const c1 = Math.min(COLS, Math.ceil((cx + radius) / CELL) + 1);
+  const r0 = Math.max(0, Math.floor((cy - radius) / CELL));
+  const r1 = Math.min(ROWS, Math.ceil((cy + radius) / CELL) + 1);
+  const r2 = radius * radius;
+  for (let r = r0; r < r1; r++) {
+    const wy = (r + 0.5) * CELL;
+    for (let c = c0; c < c1; c++) {
+      const wx = (c + 0.5) * CELL;
+      const dx = wx - cx;
+      const dy = wy - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      if (keepClear.some((b) => wx >= b.x0 - 2 && wx <= b.x1 + 2 && wy >= b.y0 - 4 && wy <= b.y1)) continue;
+      const i = r * COLS + c;
+      if (t.cells[i] === EMPTY) t.cells[i] = DIRT;
+    }
+  }
+  return { c0, r0, c1, r1 };
+}
