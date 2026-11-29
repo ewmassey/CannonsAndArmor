@@ -11,9 +11,15 @@ import {
   Inventory,
   ItemId,
   ROUNDS_TO_WIN,
+  ROD,
+  ROD_SHAFT,
   SHIELDS,
   SHOP_BY_ID,
+  STRIKE_BOMB,
+  STRIKE_OFFSETS,
+  STRIKE_SHIELD_MULT,
   ShieldId,
+  StrikeKind,
   TANK_CLASSES,
   TankClassId,
   WIND_MAX,
@@ -26,6 +32,7 @@ import { ArmorFace, directHit, distToTank, hitGeometry, hitTank, splashDamage } 
 import { FlightResult, Impact, ShellState, flyShell, muzzle } from './projectile';
 import { WALK_IN_TOLERANCE } from './ai';
 import { Rng } from './rng';
+import { Intel, flyDrone, newIntel, radarSweep, reveal, updateSightings } from './fog';
 import {
   COLS,
   DirtyRect,
@@ -54,12 +61,22 @@ export interface PlayerState {
   ready: boolean;
 }
 
+export interface PendingStrike {
+  player: number;
+  kind: StrikeKind;
+  x: number;
+}
+
 export interface MatchState {
   setup: MatchSetup;
   rng: Rng;
   terrain: Terrain;
   tanks: Tank[];
   players: PlayerState[];
+  /** intel[observer][enemy]: what each player knows about each enemy tank. */
+  intel: Intel[][];
+  /** Fire support called in, landing at the start of the caller's next turn. */
+  pending: PendingStrike[];
   round: number;
   scores: number[];
   turn: number;
@@ -79,7 +96,9 @@ export type Command =
   | { t: 'move'; dir: 1 | -1; dist: number }
   | { t: 'aim'; angle: number; power: number }
   | { t: 'selectAmmo'; ammo: AmmoId }
-  | { t: 'use'; item: ShieldId | 'fuel' }
+  | { t: 'use'; item: ShieldId | 'fuel' | 'scan' }
+  | { t: 'drone'; inputs: number[] }
+  | { t: 'callStrike'; kind: StrikeKind; x: number }
   | { t: 'fire'; ammo: AmmoId; angle: number; power: number }
   | { t: 'skip' }
   | { t: 'nextRound' };
@@ -104,6 +123,10 @@ export type SimEvent =
   | { e: 'ammoSelected'; tank: number; ammo: AmmoId }
   | { e: 'shieldUp'; tank: number; kind: ShieldId; hp: number }
   | { e: 'refuel'; tank: number; fuel: number }
+  | { e: 'scan'; player: number; revealed: number[] }
+  | { e: 'drone'; tank: number; path: number[]; revealed: number[]; ended: string }
+  | { e: 'strikeMarked'; player: number; kind: StrikeKind; x: number }
+  | { e: 'strikeIncoming'; player: number; kind: StrikeKind; x: number; paths: number[][] }
   | {
       e: 'shot';
       tank: number;
@@ -151,6 +174,8 @@ export function createMatch(setup: MatchSetup): { state: MatchState; events: Sim
     terrain: createEmptyTerrain(),
     tanks: [],
     players: [0, 1].map(() => ({ credits: ECONOMY.start, inventory: emptyInventory(), ready: false })),
+    intel: [0, 1].map(() => [newIntel(), newIntel()]),
+    pending: [],
     round: 0,
     scores: [0, 0],
     turn: 0,
@@ -179,6 +204,8 @@ function startRound(s: MatchState, events: SimEvent[]): void {
   s.turn = s.round === 1 ? s.firstPlayer : (s.firstPlayer + s.round - 1) % 2;
   s.turnNumber = 0;
   s.phase = 'shopping';
+  s.intel = s.tanks.map(() => s.tanks.map(() => newIntel()));
+  s.pending = [];
   for (const p of s.players) p.ready = false;
   events.push({ e: 'roundStart', round: s.round });
   s.players.forEach((p, i) => events.push({ e: 'shop', player: i, credits: p.credits, inventory: { ...p.inventory } }));
@@ -189,12 +216,25 @@ function deploy(s: MatchState, events: SimEvent[]): void {
   s.tanks.forEach((t, i) => {
     const inv = s.players[i].inventory;
     for (const a of AMMO_ORDER) if (a !== 'standard') t.ammo[a] = inv[a as ItemId];
-    t.items = { shieldLight: inv.shieldLight, shieldHeavy: inv.shieldHeavy, deflector: inv.deflector, fuel: inv.fuel };
+    t.items = {
+      shieldLight: inv.shieldLight,
+      shieldHeavy: inv.shieldHeavy,
+      deflector: inv.deflector,
+      fuel: inv.fuel,
+      scan: inv.scan,
+      drone: inv.drone,
+      airstrike: inv.airstrike,
+      rod: inv.rod,
+    };
+    // Radar is fitted for one round.
+    t.radar = inv.radar > 0;
+    if (t.radar) inv.radar -= 1;
     t.chuteExtra = inv.parachute;
     t.parachutes = 1 + inv.parachute;
   });
   s.phase = 'aiming';
   events.push({ e: 'deploy' });
+  updateSightings(s);
   beginTurn(s, events);
 }
 
@@ -207,6 +247,10 @@ function stowInventory(s: MatchState): void {
     inv.shieldHeavy = t.items.shieldHeavy;
     inv.deflector = t.items.deflector;
     inv.fuel = t.items.fuel;
+    inv.scan = t.items.scan;
+    inv.drone = t.items.drone;
+    inv.airstrike = t.items.airstrike;
+    inv.rod = t.items.rod;
     inv.parachute = t.chuteExtra;
   });
 }
@@ -224,9 +268,55 @@ function beginTurn(s: MatchState, events: SimEvent[]): void {
   t.fuel = TANK_CLASSES[t.cls].fuel;
   t.usedShieldThisTurn = false;
   t.usedFuelThisTurn = false;
+  t.usedScanThisTurn = false;
+  t.usedDroneThisTurn = false;
+  t.turnsThisRound += 1;
   if (t.ammo[t.ammoSel] <= 0) t.ammoSel = 'standard';
+  radarSweep(s, s.turn);
+  updateSightings(s);
   events.push({ e: 'turnStart', player: s.turn, wind: s.wind, turnNumber: s.turnNumber });
   addCredits(s, s.turn, ECONOMY.perTurn, 'turn', events);
+  resolveStrikes(s, s.turn, events);
+}
+
+/** Fire support called last turn lands now, before the caller acts. */
+function resolveStrikes(s: MatchState, player: number, events: SimEvent[]): void {
+  const mine = s.pending.filter((p) => p.player === player);
+  if (!mine.length) return;
+  s.pending = s.pending.filter((p) => p.player !== player);
+  const caller = s.tanks[player];
+  const wasAlive = s.tanks.map((t) => t.alive);
+  for (const strike of mine) {
+    const drops =
+      strike.kind === 'rod'
+        ? [{ x: strike.x, y: -500, vx: 0, vy: 3000 }]
+        : STRIKE_OFFSETS.map((off) => ({ x: strike.x + off, y: -300, vx: 0, vy: 650 }));
+    const ammo = strike.kind === 'rod' ? ROD : STRIKE_BOMB;
+    const flights = drops.map((d) => flyWithBounces(s, caller, d, ammo, { id: -1, frames: 0 }, false, 0));
+    events.push({ e: 'strikeIncoming', player, kind: strike.kind, x: strike.x, paths: flights.map((f) => f.path) });
+    for (const f of flights) {
+      if (!f.impact) continue;
+      explode(s, caller, strike.kind === 'rod' ? 'ap' : 'he', ammo, f.impact.x, f.impact.y, f.direct, false, events, STRIKE_SHIELD_MULT, strike.kind === 'rod' ? ROD_SHAFT : 0);
+    }
+  }
+  settleAll(s, events);
+  s.tanks.forEach((t, i) => {
+    if (wasAlive[i] && !t.alive) {
+      events.push({ e: 'destroyed', tank: t.id });
+      if (t.id !== caller.id) addCredits(s, caller.id, ECONOMY.kill, 'kill', events);
+    }
+  });
+  updateSightings(s);
+  if (!checkRoundEnd(s, events) && !caller.alive) nextTurn(s, events);
+}
+
+function settleAll(s: MatchState, events: SimEvent[]): void {
+  for (const t of s.tanks) {
+    const fall = settleTank(s.terrain, t, s.wind);
+    if (!fall) continue;
+    events.push({ e: 'fell', tank: t.id, ...fall });
+    if (fall.damage > 0) events.push({ e: 'damage', tank: t.id, amount: fall.damage, hp: t.hp, source: 'fall' });
+  }
 }
 
 function nextTurn(s: MatchState, events: SimEvent[]): void {
@@ -280,13 +370,14 @@ function flyWithBounces(
   ammo: Ammo,
   ignore: { id: number; frames: number },
   stopAtApex: boolean,
+  wind = s.wind,
 ): { path: number[]; impact: Impact | null; direct: DirectInfo | null; marks: FlightMark[]; apex: ShellState | null } {
   const path: number[] = [];
   const marks: FlightMark[] = [];
   let cur = start;
   let ign = ignore;
   for (let bounce = 0; bounce < 4; bounce++) {
-    const r: FlightResult = flyShell(s.terrain, s.tanks, cur, s.wind, {
+    const r: FlightResult = flyShell(s.terrain, s.tanks, cur, wind, {
       ignoreTankId: ign.id,
       ignoreFrames: ign.frames,
       rng: s.rng,
@@ -325,8 +416,15 @@ function explode(
   direct: DirectInfo | null,
   fromCluster: boolean,
   events: SimEvent[],
+  shieldMult = 1,
+  shaft = 0,
 ): void {
   const rect = carveCircle(s.terrain, x, y, ammo.crater);
+  // Rod from God: punch a narrow shaft below the crater.
+  for (let d = 10; d <= shaft; d += 10) {
+    const r2 = carveCircle(s.terrain, x, y + d, Math.max(8, ammo.crater * 0.55));
+    rect.r1 = Math.max(rect.r1, r2.r1);
+  }
   const pre = snapshotColumns(s.terrain, rect.c0 - 26, rect.c1 + 26);
   const fell = collapseTerrain(s.terrain, rect.c0, rect.c1);
   events.push({ e: 'explosion', x, y, ammo: ammoId, radius: ammo.radius, crater: ammo.crater, rect, pre: fell ? pre : undefined });
@@ -347,7 +445,7 @@ function explode(
       source = 'splash';
     }
     if (amount <= 0) continue;
-    const r = hitTank(t, amount, fromCluster);
+    const r = hitTank(t, amount, fromCluster, shieldMult);
     if (r.absorbed > 0 || r.shieldBroke) events.push({ e: 'shield', tank: t.id, absorbed: r.absorbed, hp: t.shield?.hp ?? 0, broke: r.shieldBroke });
     if (r.hpDamage > 0) events.push({ e: 'damage', tank: t.id, amount: r.hpDamage, hp: t.hp, source, face, mult });
     if (t.id !== shooter.id) addCredits(s, shooter.id, (r.hpDamage + r.absorbed) * ECONOMY.perDamage, 'damage', events);
@@ -366,6 +464,8 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
     tank.walkInSelfX = tank.x;
   }
   const wasAlive = s.tanks.map((t) => t.alive);
+  // Muzzle flash: everyone else sees the shooter through their next turn.
+  for (const o of s.tanks) if (o.id !== tank.id) reveal(s, o.id, tank.id, s.turnNumber + 1);
   const m = muzzle(tank, angle);
   const speed = power * POWER_TO_SPEED;
   const start = { x: m.x, y: m.y, vx: m.dx * speed, vy: m.dy * speed };
@@ -395,12 +495,7 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
     explode(s, tank, ammoId, ammo, main.impact.x, main.impact.y, main.direct, false, events);
   }
 
-  for (const t of s.tanks) {
-    const fall = settleTank(s.terrain, t, s.wind);
-    if (!fall) continue;
-    events.push({ e: 'fell', tank: t.id, ...fall });
-    if (fall.damage > 0) events.push({ e: 'damage', tank: t.id, amount: fall.damage, hp: t.hp, source: 'fall' });
-  }
+  settleAll(s, events);
 
   s.tanks.forEach((t, i) => {
     if (wasAlive[i] && !t.alive) {
@@ -492,7 +587,18 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       break;
     }
     case 'use': {
-      if (cmd.item === 'fuel') {
+      if (cmd.item === 'scan') {
+        if (tank.items.scan <= 0 || tank.usedScanThisTurn) break;
+        tank.items.scan -= 1;
+        tank.usedScanThisTurn = true;
+        const revealed: number[] = [];
+        for (const t of s.tanks) {
+          if (t.id === tank.id || !t.alive) continue;
+          reveal(s, tank.id, t.id, s.turnNumber + 2);
+          revealed.push(t.id);
+        }
+        events.push({ e: 'scan', player: tank.id, revealed });
+      } else if (cmd.item === 'fuel') {
         if (tank.items.fuel <= 0 || tank.usedFuelThisTurn) break;
         tank.items.fuel -= 1;
         tank.usedFuelThisTurn = true;
@@ -505,6 +611,25 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
         tank.shield = { kind: cmd.item, hp: SHIELDS[cmd.item].hp };
         events.push({ e: 'shieldUp', tank: tank.id, kind: cmd.item, hp: tank.shield.hp });
       }
+      break;
+    }
+    case 'drone': {
+      if (tank.items.drone <= 0 || tank.usedDroneThisTurn || !Array.isArray(cmd.inputs)) break;
+      tank.items.drone -= 1;
+      tank.usedDroneThisTurn = true;
+      const d = flyDrone(s, tank, cmd.inputs.map((v) => Number(v) || 0));
+      for (const id of d.revealed) reveal(s, tank.id, id, s.turnNumber + 2);
+      events.push({ e: 'drone', tank: tank.id, path: d.path, revealed: d.revealed, ended: d.ended ?? 'return' });
+      break;
+    }
+    case 'callStrike': {
+      const kind = cmd.kind === 'rod' ? 'rod' : 'airstrike';
+      if (tank.items[kind] <= 0 || tank.turnsThisRound <= 1 || s.pending.some((p) => p.player === tank.id)) break;
+      tank.items[kind] -= 1;
+      const x = Math.max(20, Math.min(WORLD_W - 20, Math.round(Number(cmd.x) || 0)));
+      s.pending.push({ player: tank.id, kind, x });
+      events.push({ e: 'strikeMarked', player: tank.id, kind, x });
+      nextTurn(s, events);
       break;
     }
     case 'fire': {
@@ -520,6 +645,7 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       break;
     }
   }
+  if (events.length) updateSightings(s);
   return events;
 }
 
@@ -530,6 +656,10 @@ export function cloneState(s: MatchState): MatchState {
     rng: new Rng(s.rng.state),
     terrain: { cells: new Uint8Array(s.terrain.cells) },
     tanks: s.tanks.map((t) => ({ ...t, ammo: { ...t.ammo }, items: { ...t.items }, shield: t.shield ? { ...t.shield } : null })),
+    intel: s.intel.map((row) =>
+      row.map((i) => ({ revealedUntil: i.revealedUntil, lastSeen: i.lastSeen ? { ...i.lastSeen } : null, radar: i.radar ? { ...i.radar } : null })),
+    ),
+    pending: s.pending.map((p) => ({ ...p })),
     players: s.players.map((p) => ({ credits: p.credits, inventory: { ...p.inventory }, ready: p.ready })),
     round: s.round,
     scores: [...s.scores],

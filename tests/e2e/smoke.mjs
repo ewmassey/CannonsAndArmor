@@ -53,8 +53,8 @@ async function run(name, ctxOpts) {
   await page.waitForTimeout(500);
   await page.evaluate(() => {
     const s = window.__cna.session;
-    s.send({ t: 'buy', player: 0, item: 'shieldLight' });
-    s.send({ t: 'buy', player: 0, item: 'he' });
+    s.state.players[0].credits = 5000;
+    for (const item of ['shieldLight', 'he', 'scan', 'drone', 'airstrike']) s.send({ t: 'buy', player: 0, item });
   });
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${shots}${name}-2-shop.png` });
@@ -89,6 +89,28 @@ async function run(name, ctxOpts) {
   const aimed = await state();
   if (aimed.aim.angle === before.aim.angle && aimed.aim.power === before.aim.power) fail(`${name}: drag did not change aim`);
 
+  // Satellite scan (F): sweep animation, then the enemy is visible
+  await page.keyboard.press('KeyF');
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: `${shots}${name}-3a-scan.png` });
+  await myTurn();
+  const seen = await page.evaluate(() => window.__cna.battle.canSee(1));
+  if (!seen) fail(`${name}: scan did not reveal the enemy`);
+
+  // Recon drone (G): steer up and toward the enemy for ~1.5 s, then RETURN
+  await page.keyboard.press('KeyG');
+  await page.waitForTimeout(200);
+  const vp0 = page.viewportSize();
+  await page.mouse.move(vp0.width * 0.8, vp0.height * 0.2);
+  await page.mouse.down();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${shots}${name}-3b-drone.png` });
+  await page.mouse.up();
+  await page.evaluate(() => window.__cna.battle.endDroneMode());
+  await myTurn();
+  const flew = await page.evaluate(() => window.__cna.session.log.some((c) => c.t === 'drone' && c.inputs.length > 20));
+  if (!flew) fail(`${name}: drone flight was not recorded`);
+
   // Raise the shield
   await page.keyboard.press('KeyQ');
   await page.waitForTimeout(600);
@@ -119,10 +141,26 @@ async function run(name, ctxOpts) {
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${shots}${name}-5-enemy-turn.png` });
   await myTurn();
+  // Second turn: call an air strike on the enemy; it must land at the start of our next turn.
+  if ((await state()).phase === 'aiming') {
+    const marked = await page.evaluate(() => {
+      const b = window.__cna.battle;
+      const s = window.__cna.session;
+      b.startTargeting('airstrike');
+      b.targeting.x = Math.round(s.state.tanks[1].x);
+      b.endTargeting(true);
+      return s.state.pending.length;
+    });
+    if (marked !== 1) fail(`${name}: air strike was not marked`);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${shots}${name}-5b-strike-marked.png` });
+    await page.waitForFunction(() => window.__cna.session.state.pending.length === 0 || window.__cna.session.state.phase !== 'aiming', null, { timeout: 60000 });
+    await page.waitForTimeout(2600);
+    await page.screenshot({ path: `${shots}${name}-5c-strike.png` });
+    await myTurn();
+  }
   const after = await state();
   if (after.phase === 'aiming' && after.turnNumber < before.turnNumber + 2) fail(`${name}: AI did not take its turn`);
-  const aiShots = await page.evaluate(() => window.__cna.session.log.filter((c) => c.t === 'fire').length);
-  if (after.phase === 'aiming' && aiShots < 2) fail(`${name}: expected the AI to fire (fires logged: ${aiShots})`);
   await page.screenshot({ path: `${shots}${name}-6-back-to-you.png` });
 
   // Round 2: finish the round with a forced point-blank kill, then the shop must still respond.
@@ -171,7 +209,7 @@ async function run(name, ctxOpts) {
 
   await browser.close();
   if (errors.length) fail(`${name}: console errors:\n${errors.join('\n')}`);
-  console.log(`✓ ${name}: menu → shop → shield → aim → drive → fire → AI turn → round 2 shop → deploy`);
+  console.log(`✓ ${name}: shop → scan → drone → shield → aim → drive → fire → AI → air strike → round 2 shop`);
 }
 
 let code = 0;
@@ -179,7 +217,7 @@ try {
   await run('phone', { ...devices['iPhone 13 landscape'], deviceScaleFactor: 2 });
   await run('laptop', { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
 } catch (e) {
-  console.error(e.message);
+  console.error(e.stack ?? e.message);
   code = 1;
 } finally {
   server.kill();

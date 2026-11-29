@@ -1,9 +1,11 @@
-import { AMMO, AmmoId, ItemId, SHIELD_ORDER, SHOP_BY_ID, TANK_CLASSES } from './config';
+import { AMMO, AmmoId, DRONE_FRAMES, ItemId, SHIELD_ORDER, SHOP_BY_ID, TANK_CLASSES, WORLD_W } from './config';
+import { DroneState, droneStep, isVisible, startDrone } from './fog';
+import { surfaceY } from './terrain';
 import { directHit, distToTank, hitGeometry } from './damage';
 import type { Command, MatchState } from './match';
 import { simulateShot } from './projectile';
 import { Rng } from './rng';
-import { Tank, clampAngle, moveTank, settleTank } from './tank';
+import { Tank, clampAngle, moveTank, restingY, settleTank } from './tank';
 
 export type Difficulty = 'recruit' | 'regular' | 'veteran';
 
@@ -44,7 +46,8 @@ export interface ShotPlan {
 /** Best (angle, power) for `shooter` to hit `target`, searched with the real ballistics. */
 export function findShot(s: MatchState, shooter: Tank, target: Tank): ShotPlan {
   const cls = TANK_CLASSES[shooter.cls];
-  const tanks = s.tanks.map((t) => (t.id === shooter.id ? shooter : t));
+  // The AI only "sees" its belief about the target (a ghost under fog), never the real hidden tank.
+  const tanks = s.tanks.map((t) => (t.id === shooter.id ? shooter : t.id === target.id ? target : t));
   const towards = target.x >= shooter.x ? 1 : -1;
   // Lower is better: distance from the target, with direct hits ranked by expected damage
   // (so a skilled gunner prefers roof and rear hits, and avoids ricochets).
@@ -119,10 +122,32 @@ function aiRng(s: MatchState, salt: number): Rng {
   return new Rng((s.setup.seed ^ Math.imul(s.round * 7919 + s.turnNumber * 104729 + salt, 2654435761)) >>> 0);
 }
 
+export type Certainty = 'visible' | 'lastSeen' | 'radar' | 'guess';
+const CERTAINTY_ERROR: Record<Certainty, number> = { visible: 1, lastSeen: 1.3, radar: 1.6, guess: 2.2 };
+
+/**
+ * Where the AI believes the enemy is, using only what fog of war lets it know: the real tank if it
+ * is visible, otherwise a ghost at the last sighting, the radar blip, or a guess at the far side.
+ */
+export function believedTarget(s: MatchState, me: Tank): { tank: Tank; certainty: Certainty } {
+  const real = s.tanks.find((t) => t.id !== me.id && t.alive) ?? s.tanks[1 - me.id];
+  if (isVisible(s, me.id, real)) return { tank: real, certainty: 'visible' };
+  const intel = s.intel[me.id][real.id];
+  const ghost = (x: number, y: number | null): Tank => {
+    const gx = Math.max(40, Math.min(WORLD_W - 40, x));
+    return { ...real, x: gx, y: y ?? restingY(s.terrain, gx, 0), shield: null, ammo: { ...real.ammo }, items: { ...real.items } };
+  };
+  if (intel.lastSeen && s.turnNumber - intel.lastSeen.turn <= 4) return { tank: ghost(intel.lastSeen.x, intel.lastSeen.y), certainty: 'lastSeen' };
+  if (intel.radar) return { tank: ghost(intel.radar.x, null), certainty: 'radar' };
+  if (intel.lastSeen) return { tank: ghost(intel.lastSeen.x, intel.lastSeen.y), certainty: 'radar' };
+  return { tank: ghost(me.x < WORLD_W / 2 ? WORLD_W - 500 : 500, null), certainty: 'guess' };
+}
+
 /** Choose the shot (with skill-based error) for the current player's tank. */
 export function planShot(s: MatchState, difficulty: Difficulty): Command {
   const me = s.tanks[s.turn];
-  const target = s.tanks.find((t) => t.id !== me.id && t.alive) ?? s.tanks[1 - me.id];
+  const belief = believedTarget(s, me);
+  const target = belief.tank;
   const skill = SKILL[difficulty];
   const shot = findShot(s, me, target);
   const rng = aiRng(s, 1);
@@ -133,8 +158,9 @@ export function planShot(s: MatchState, difficulty: Difficulty): Command {
   // Right after someone relocates, the gunner is less sure than on a fresh first shot.
   const relocated = me.walkIn > 0 && !sameSpot;
   const focus = relocated ? RELOCATED_ERROR : Math.max(skill.focusMin, 1 - shotsSoFar * skill.focusStep);
-  const aErr = skill.angleErr * focus;
-  const pErr = skill.powerErr * focus;
+  const unsure = CERTAINTY_ERROR[belief.certainty];
+  const aErr = skill.angleErr * focus * unsure;
+  const pErr = (skill.powerErr * focus + (unsure - 1) * 4) * unsure;
   const angle = clampAngle(me.cls, shot.angle + Math.round(rng.range(-aErr, aErr)));
   const power = Math.max(5, Math.min(TANK_CLASSES[me.cls].maxPower, shot.power + Math.round(rng.range(-pErr, pErr))));
 
@@ -151,9 +177,9 @@ export function planShot(s: MatchState, difficulty: Difficulty): Command {
 /** Optional drive for the current player's tank. */
 export function planDrive(s: MatchState, difficulty: Difficulty): { dir: 1 | -1; dist: number } | null {
   const me = s.tanks[s.turn];
-  const target = s.tanks.find((t) => t.id !== me.id && t.alive);
-  if (!target) return null;
-  return planMove(s, me, target, SKILL[difficulty]);
+  const belief = believedTarget(s, me);
+  if (belief.certainty === 'guess' || belief.certainty === 'radar') return null;
+  return planMove(s, me, belief.tank, SKILL[difficulty]);
 }
 
 /** What the AI buys between rounds (within its credits), ending with 'ready'. */
@@ -175,16 +201,22 @@ export function planShop(s: MatchState, player: number, difficulty: Difficulty):
   if (difficulty === 'recruit') {
     buy('he', 2);
   } else if (difficulty === 'regular') {
+    buy('drone', 1);
     buy('shieldLight', 1);
     buy(heavyEnemy ? 'ap' : 'he', 1);
     buy('he', 2);
     buy('parachute', 1);
   } else {
+    if (credits >= 1500) buy('rod', 1);
+    else if (credits >= 1150) buy('airstrike', 1);
+    buy('radar', 1);
+    buy('drone', 1);
     if (credits >= 900) buy('deflector', 1);
     buy('shieldHeavy', 1);
     buy(heavyEnemy ? 'ap' : 'he', 2);
     buy('cluster', 1);
     buy('parachute', 1);
+    buy('radar', 1);
     buy('he', 2);
   }
   cmds.push({ t: 'ready', player });
@@ -197,4 +229,57 @@ export function planShield(s: MatchState, difficulty: Difficulty): Command | nul
   if (difficulty === 'recruit' || me.shield || me.usedShieldThisTurn) return null;
   const kind = SHIELD_ORDER.find((k) => me.items[k] > 0);
   return kind ? { t: 'use', item: kind } : null;
+}
+
+function droneInput(s: MatchState, d: DroneState, dir: number): [number, number] {
+  // Hug the terrain ~110 units up so enemies come within reveal range.
+  let ground = Infinity;
+  for (let a = 0; a <= 160; a += 20) ground = Math.min(ground, surfaceY(s.terrain, d.x + dir * a));
+  const want = ground - 110;
+  const iy = Math.max(-10, Math.min(10, Math.round((want - d.y) / 6)));
+  const ix = Math.abs(iy) >= 9 ? dir * 4 : dir * 10;
+  return [ix, iy];
+}
+
+/** Use recon when the enemy is hidden: a satellite scan first, otherwise fly a drone toward the best guess. */
+export function planRecon(s: MatchState, difficulty: Difficulty): Command | null {
+  const me = s.tanks[s.turn];
+  if (difficulty === 'recruit') return null;
+  const belief = believedTarget(s, me);
+  if (belief.certainty === 'visible') return null;
+  if (me.items.scan > 0 && !me.usedScanThisTurn && (difficulty === 'veteran' || belief.certainty === 'guess')) {
+    return { t: 'use', item: 'scan' };
+  }
+  if (me.items.drone > 0 && !me.usedDroneThisTurn) {
+    const dir = belief.tank.x >= me.x ? 1 : -1;
+    const d = startDrone(me);
+    const inputs: number[] = [];
+    let after = -1;
+    while (!d.ended && d.frame < DRONE_FRAMES) {
+      const [ix, iy] = droneInput(s, d, dir);
+      inputs.push(ix, iy);
+      droneStep(s, me, d, ix, iy);
+      if (d.revealed.length && after < 0) after = d.frame;
+      if (after >= 0 && d.frame - after > 15) break;
+    }
+    return { t: 'drone', inputs };
+  }
+  return null;
+}
+
+/** Call in fire support when the enemy's position is known and it's not our first turn. */
+export function planStrike(s: MatchState, difficulty: Difficulty): Command | null {
+  const me = s.tanks[s.turn];
+  if (difficulty === 'recruit' || me.turnsThisRound <= 1 || s.pending.some((p) => p.player === me.id)) return null;
+  const hasRod = me.items.rod > 0;
+  const hasAir = me.items.airstrike > 0;
+  if (!hasRod && !hasAir) return null;
+  const belief = believedTarget(s, me);
+  if (belief.certainty !== 'visible' && belief.certainty !== 'lastSeen') return null;
+  const rng = aiRng(s, 7);
+  if (rng.next() > (difficulty === 'veteran' ? 0.85 : 0.4)) return null;
+  const t = belief.tank;
+  const heavy = TANK_CLASSES[t.cls].armor[0] >= 40;
+  const kind = hasRod && (belief.certainty === 'visible' || heavy || !hasAir) ? 'rod' : 'airstrike';
+  return { t: 'callStrike', kind, x: Math.round(t.x) };
 }

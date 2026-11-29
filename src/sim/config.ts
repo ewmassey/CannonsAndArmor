@@ -143,13 +143,14 @@ export const DEFLECT_DEG = 25;
 
 // --- Shop & economy ------------------------------------------------------------------------
 
-export type ItemId = Exclude<AmmoId, 'standard'> | ShieldId | 'parachute' | 'fuel';
+export type StrikeKind = 'airstrike' | 'rod';
+export type ItemId = Exclude<AmmoId, 'standard'> | ShieldId | 'parachute' | 'fuel' | 'scan' | 'drone' | 'radar' | StrikeKind;
 
 export interface ShopItem {
   id: ItemId;
   name: string;
   short: string;
-  category: 'Ammo' | 'Defense' | 'Utility';
+  category: 'Ammo' | 'Defense' | 'Recon' | 'Support';
   cost: number;
   limit: number;
   desc: string;
@@ -163,8 +164,13 @@ export const SHOP: ShopItem[] = [
   { id: 'shieldLight', name: 'Light shield', short: 'LIGHT', category: 'Defense', cost: 150, limit: 3, desc: 'Force field that absorbs 25 damage.' },
   { id: 'shieldHeavy', name: 'Heavy shield', short: 'HEAVY', category: 'Defense', cost: 350, limit: 3, desc: 'Absorbs 60 damage. Weak to Cluster bomblets (+50%).' },
   { id: 'deflector', name: 'Deflector', short: 'DEFLECT', category: 'Defense', cost: 500, limit: 3, desc: '40% chance to bend incoming shells away. Absorbs 30 damage.' },
-  { id: 'parachute', name: 'Parachute', short: 'CHUTE', category: 'Utility', cost: 75, limit: 2, desc: 'Saves you from one more fall this round (you always get one free).' },
-  { id: 'fuel', name: 'Fuel Can', short: 'FUEL', category: 'Utility', cost: 60, limit: 3, desc: '+50 fuel for one turn. Drive further to flank or escape.' },
+  { id: 'scan', name: 'Satellite Scan', short: 'SCAN', category: 'Recon', cost: 450, limit: 2, desc: 'Reveals every enemy on the whole map, this turn and your next. Free action.' },
+  { id: 'drone', name: 'Recon Drone', short: 'DRONE', category: 'Recon', cost: 150, limit: 3, desc: 'Fly it for 6 seconds. Reveals enemies near its path until your next turn. Free action.' },
+  { id: 'radar', name: 'Radar', short: 'RADAR', category: 'Recon', cost: 200, limit: 1, desc: 'For this round: a rough blip of where the enemy is, every turn.' },
+  { id: 'airstrike', name: 'Air Strike', short: 'STRIKE', category: 'Support', cost: 900, limit: 1, desc: 'Mark a target; next turn a jet scatters 6 bombs on it. Not on your first turn.' },
+  { id: 'rod', name: 'Rod from God', short: 'ROD', category: 'Support', cost: 1200, limit: 1, desc: 'Orbital tungsten rod: exact, devastating, tiny blast. Lands next turn. Not on your first turn.' },
+  { id: 'parachute', name: 'Parachute', short: 'CHUTE', category: 'Support', cost: 75, limit: 2, desc: 'Saves you from one more fall this round (you always get one free).' },
+  { id: 'fuel', name: 'Fuel Can', short: 'FUEL', category: 'Support', cost: 60, limit: 3, desc: '+50 fuel for one turn. Drive further to flank or escape.' },
 ];
 
 export const SHOP_BY_ID = Object.fromEntries(SHOP.map((i) => [i.id, i])) as Record<ItemId, ShopItem>;
@@ -185,3 +191,23 @@ export function emptyInventory(): Inventory {
   for (const i of SHOP) inv[i.id] = 0;
   return inv;
 }
+
+// --- Recon -----------------------------------------------------------------------------------
+
+export const DRONE_SPEED = 220; // units/s
+export const DRONE_FRAMES = 360; // 6 s of battery
+export const DRONE_RANGE = 1500; // max distance from the operator before signal loss
+export const DRONE_REVEAL = 300; // reveal radius around the drone
+export const DRONE_WIND = 1.2; // drift units/s per wind point
+export const RADAR_RADIUS = 90; // blip radius
+export const RADAR_JITTER = 60; // max offset of the blip centre from the truth
+
+// --- Fire support ------------------------------------------------------------------------------
+
+/** One Air Strike bomb. Six fall around the marked point at these fixed offsets. */
+export const STRIKE_BOMB: Ammo = { id: 'he', name: 'Bomb', short: 'BOMB', kind: 'shell', damage: 28, penetration: 50, splash: 28, radius: 40, crater: 34 };
+export const STRIKE_OFFSETS = [-84, -50, -17, 17, 50, 84];
+/** Rod from God: exact, devastating, tiny blast, deep narrow crater. */
+export const ROD: Ammo = { id: 'ap', name: 'Rod', short: 'ROD', kind: 'shell', damage: 120, penetration: 150, splash: 20, radius: 22, crater: 26 };
+export const ROD_SHAFT = 80;
+export const STRIKE_SHIELD_MULT = 2;

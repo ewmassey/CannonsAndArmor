@@ -29,6 +29,20 @@ export class HudScene extends Phaser.Scene {
   private creditsText!: Phaser.GameObjects.Text;
   private btnShield!: Button;
   private btnFuel!: Button;
+  private btnScan!: Button;
+  private btnDrone!: Button;
+  private btnStrike!: Button;
+  private btnRod!: Button;
+  private actionSlots: { x: number; y: number }[] = [];
+  /** Overlays: drone camera feed, target picking, satellite sweep. */
+  private fx!: Phaser.GameObjects.Graphics;
+  private fxText!: Phaser.GameObjects.Text;
+  private batteryLbl!: Phaser.GameObjects.Text;
+  private signalLbl!: Phaser.GameObjects.Text;
+  private btnReturn!: Button;
+  private btnConfirm!: Button;
+  private btnCancel!: Button;
+  private scanUntil = 0;
   private chips = { cw: 0, ch: 0, y: 0, right: 0, gap: 0 };
 
   private btnLeft!: Button;
@@ -87,6 +101,18 @@ export class HudScene extends Phaser.Scene {
     this.creditsText = txt(14, PAL.amber).setStroke('#0d0f0b', 4);
     this.btnShield = new Button(this, 0, 0, { w: 10, h: 10, label: 'SHIELD', font: FONT_MONO, onClick: () => this.useShield() });
     this.btnFuel = new Button(this, 0, 0, { w: 10, h: 10, label: 'FUEL', font: FONT_MONO, onClick: () => this.useFuel() });
+    this.btnScan = new Button(this, 0, 0, { w: 10, h: 10, label: 'SCAN', font: FONT_MONO, onClick: () => this.useScan() });
+    this.btnDrone = new Button(this, 0, 0, { w: 10, h: 10, label: 'DRONE', font: FONT_MONO, onClick: () => this.canAct() && this.battle.startDroneMode() });
+    this.btnStrike = new Button(this, 0, 0, { w: 10, h: 10, label: 'STRIKE', font: FONT_MONO, stroke: PAL.amberHex, onClick: () => this.canAct() && this.battle.startTargeting('airstrike') });
+    this.btnRod = new Button(this, 0, 0, { w: 10, h: 10, label: 'ROD', font: FONT_MONO, stroke: PAL.amberHex, onClick: () => this.canAct() && this.battle.startTargeting('rod') });
+    this.fx = this.add.graphics().setDepth(40);
+    this.fxText = txt(14, '#bfe6ff').setDepth(41).setStroke('#0d0f0b', 4);
+    this.batteryLbl = txt(12, '#bfe6ff').setDepth(41).setStroke('#0d0f0b', 4).setText('BATTERY');
+    this.signalLbl = txt(12, '#bfe6ff').setDepth(41).setStroke('#0d0f0b', 4).setText('SIGNAL');
+    this.btnReturn = new Button(this, 0, 0, { w: 10, h: 10, label: 'RETURN', font: FONT_MONO, onClick: () => this.battle.endDroneMode() }).setDepth(42);
+    this.btnConfirm = new Button(this, 0, 0, { w: 10, h: 10, label: 'CONFIRM', stroke: PAL.amberHex, onClick: () => this.battle.endTargeting(true) }).setDepth(42);
+    this.btnCancel = new Button(this, 0, 0, { w: 10, h: 10, label: 'CANCEL', onClick: () => this.battle.endTargeting(false) }).setDepth(42);
+    this.scanUntil = 0;
 
     this.btnLeft = new Button(this, 0, 0, { w: 10, h: 10, label: '◀', hold: true });
     this.btnRight = new Button(this, 0, 0, { w: 10, h: 10, label: '▶', hold: true });
@@ -103,10 +129,14 @@ export class HudScene extends Phaser.Scene {
     this.scale.on('resize', this.layout, this);
     this.battle.events.on('turn', this.onTurn, this);
     this.battle.events.on('aiThinking', this.onAiThinking, this);
+    this.battle.events.on('radio', this.onRadio, this);
+    this.battle.events.on('scanFx', this.onScanFx, this);
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.layout, this);
       this.battle.events.off('turn', this.onTurn, this);
       this.battle.events.off('aiThinking', this.onAiThinking, this);
+      this.battle.events.off('radio', this.onRadio, this);
+      this.battle.events.off('scanFx', this.onScanFx, this);
     });
 
     this.setupPointers();
@@ -160,8 +190,15 @@ export class HudScene extends Phaser.Scene {
     this.layoutRects.fuel = { x: L + m, y: by - bh / 2 - 22 * u, w: mw * 2 + 8 * u, h: 8 * u };
     this.fuelText.setFontSize(fs(10)).setPosition(L + m, by - bh / 2 - 38 * u);
     const iy = by - bh / 2 - 66 * u;
-    this.btnShield.resize(mw, 36 * u, Math.round(11 * u)).setPosition(L + m + mw / 2, iy);
-    this.btnFuel.resize(mw, 36 * u, Math.round(11 * u)).setPosition(L + m + mw * 1.5 + 8 * u, iy);
+    // action grid: 2 columns, filled bottom-up with whatever gear you own
+    this.actionSlots = [];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 2; c++) this.actionSlots.push({ x: L + m + mw / 2 + c * (mw + 8 * u), y: iy - r * 42 * u });
+    }
+    for (const b of [this.btnShield, this.btnFuel, this.btnScan, this.btnDrone, this.btnStrike, this.btnRod]) b.resize(mw, 36 * u, Math.round(11 * u));
+    this.btnReturn.resize(150 * u, 48 * u, Math.round(18 * u)).setPosition(W - R - m - 75 * u, H - B - m - 24 * u);
+    this.btnConfirm.resize(170 * u, 52 * u, Math.round(20 * u)).setPosition(W / 2 + 95 * u, H - B - m - 26 * u);
+    this.btnCancel.resize(150 * u, 52 * u, Math.round(18 * u)).setPosition(W / 2 - 85 * u, H - B - m - 26 * u);
     const hp0 = this.layoutRects.hp[0];
     this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, hp0.y + hp0.h + 6 * u);
 
@@ -230,6 +267,21 @@ export class HudScene extends Phaser.Scene {
     this.session.send({ t: 'use', item: 'fuel' });
   }
 
+  private useScan(): void {
+    if (!this.canAct()) return;
+    this.session.send({ t: 'use', item: 'scan' });
+  }
+
+  private onRadio(msg: string): void {
+    this.callout.setText(msg).setColor(PAL.amber).setAlpha(1);
+    this.tweens.killTweensOf(this.callout);
+    this.tweens.add({ targets: this.callout, alpha: 0, delay: 1600, duration: 600 });
+  }
+
+  private onScanFx(): void {
+    this.scanUntil = this.time.now + 1500;
+  }
+
   private fire(): void {
     if (!this.canAct()) return;
     unlockAudio();
@@ -243,6 +295,15 @@ export class HudScene extends Phaser.Scene {
     this.input.on('pointerdown', (p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
       unlockAudio();
       if (over.length) return;
+      if (this.battle.droneMode) {
+        this.battle.droneSteer = this.battle.cameras.main.getWorldPoint(p.x, p.y);
+        return;
+      }
+      if (this.battle.targeting) {
+        this.battle.setTarget(p.x, p.y);
+        return;
+      }
+      if (this.session.busy) this.battle.skip();
       if (p.rightButtonDown() || p.middleButtonDown()) {
         this.panMouse = { x: p.x, y: p.y };
         return;
@@ -267,6 +328,10 @@ export class HudScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (this.battle.droneMode) {
+        if (p.isDown) this.battle.droneSteer = this.battle.cameras.main.getWorldPoint(p.x, p.y);
+        return;
+      }
       if (this.panMouse && (p.isDown || p.rightButtonDown())) {
         this.battle.panBy(p.x - this.panMouse.x, p.y - this.panMouse.y);
         this.panMouse = { x: p.x, y: p.y };
@@ -301,6 +366,7 @@ export class HudScene extends Phaser.Scene {
     });
 
     const up = (p: Phaser.Input.Pointer) => {
+      this.battle.droneSteer = null;
       this.touches.delete(p.id);
       if (this.touches.size < 2) this.gesture = null;
       if (this.touches.size === 0) {
@@ -319,11 +385,13 @@ export class HudScene extends Phaser.Scene {
   private setupKeys(): void {
     const kb = this.input.keyboard;
     if (!kb) return;
-    this.keys = kb.addKeys('LEFT,RIGHT,UP,DOWN,W,S,A,D,SPACE,ONE,TWO,THREE,FOUR,FIVE,Q,E,PLUS,MINUS,C,ESC') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('LEFT,RIGHT,UP,DOWN,W,S,A,D,SPACE,ONE,TWO,THREE,FOUR,FIVE,Q,E,F,G,PLUS,MINUS,C,ESC') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.on('keydown-FOUR', () => this.canAct() && this.session.send({ t: 'selectAmmo', ammo: 'cluster' }));
     kb.on('keydown-FIVE', () => this.canAct() && this.session.send({ t: 'selectAmmo', ammo: 'earthmover' }));
     kb.on('keydown-Q', () => this.useShield());
     kb.on('keydown-E', () => this.useFuel());
+    kb.on('keydown-F', () => this.useScan());
+    kb.on('keydown-G', () => this.canAct() && this.battle.startDroneMode());
     kb.on('keydown-SPACE', () => this.fire());
     kb.on('keydown-ONE', () => this.canAct() && this.session.send({ t: 'selectAmmo', ammo: 'standard' }));
     kb.on('keydown-TWO', () => this.canAct() && this.session.send({ t: 'selectAmmo', ammo: 'he' }));
@@ -335,6 +403,71 @@ export class HudScene extends Phaser.Scene {
     kb.on('keyup', (e: KeyboardEvent) => {
       if (['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(e.code)) this.commitAim();
     });
+  }
+
+  /** Drone camera feed, target picking prompt, satellite sweep. */
+  private drawOverlays(): void {
+    const g = this.fx;
+    g.clear();
+    const W = this.scale.width;
+    const H = this.scale.height;
+    const u = this.u;
+    const drone = this.battle.droneStatus();
+    const tg = this.battle.targeting;
+    this.btnReturn.setVisible(!!drone);
+    this.btnConfirm.setVisible(!!tg);
+    this.btnConfirm.setEnabled(!!tg && tg.x !== null);
+    this.btnCancel.setVisible(!!tg);
+    const normal = !drone && !tg;
+    for (const b of [this.btnLeft, this.btnRight, this.btnFire, ...this.nudges]) b.setVisible(normal);
+    for (const a of AMMO_ORDER) if (!normal) this.ammoBtns[a]!.setVisible(false);
+    this.aimText.setVisible(normal);
+    this.fuelText.setVisible(normal);
+    this.fxText.setText('');
+    this.batteryLbl.setVisible(false);
+    this.signalLbl.setVisible(false);
+    if (drone) {
+      // grainy thermal feed: scanlines, vignette, crosshair, battery & signal
+      g.fillStyle(0x000000, 0.18);
+      for (let y = 0; y < H; y += 4 * u) g.fillRect(0, y, W, 1.2 * u);
+      g.lineStyle(14 * u, 0x000000, 0.35).strokeRect(0, 0, W, H);
+      const cx = W / 2;
+      const cy = H / 2;
+      g.lineStyle(2 * u, 0xe8f0e0, 0.8);
+      g.lineBetween(cx - 26 * u, cy, cx - 8 * u, cy).lineBetween(cx + 8 * u, cy, cx + 26 * u, cy);
+      g.lineBetween(cx, cy - 26 * u, cx, cy - 8 * u).lineBetween(cx, cy + 8 * u, cx, cy + 26 * u);
+      const bx = 16 * u;
+      const by = H - 60 * u;
+      const bar = (y: number, frac: number, color: number) => {
+        g.fillStyle(0x0b0d09, 0.8).fillRect(bx, y, 160 * u, 10 * u);
+        g.fillStyle(color, 1).fillRect(bx, y, 160 * u * Math.max(0, frac), 10 * u);
+      };
+      // two labelled bars, each label sitting directly above its bar
+      const lh = 18 * u;
+      bar(by - 30 * u, drone.battery, drone.battery > 0.25 ? 0x9bbf5a : 0xc8553d);
+      bar(by + 14 * u, drone.signal, drone.signal > 0.25 ? 0x7fc8ff : 0xc8553d);
+      this.fxText.setFontSize(Math.round(13 * u)).setPosition(bx, by - 30 * u - 3.4 * lh).setText(`● REC  DRONE FEED\nHOLD & DRAG TO STEER`);
+      this.batteryLbl.setVisible(true).setFontSize(Math.round(12 * u)).setPosition(bx, by - 30 * u - lh);
+      this.signalLbl.setVisible(true).setFontSize(Math.round(12 * u)).setPosition(bx, by + 14 * u - lh);
+    } else if (tg) {
+      g.fillStyle(0x0b0d09, 0.55).fillRect(0, 0, W, 56 * u);
+      this.fxText
+        .setFontSize(Math.round(18 * u))
+        .setPosition(W / 2 - 230 * u, 16 * u)
+        .setText(tg.x === null ? `TAP THE MAP TO MARK ${tg.kind === 'rod' ? 'ROD FROM GOD' : 'AIR STRIKE'} TARGET` : 'TARGET MARKED · CONFIRM? (LANDS NEXT TURN)');
+    }
+    // satellite sweep
+    const left = this.scanUntil - this.time.now;
+    if (left > 0) {
+      const k = 1 - left / 1500;
+      g.fillStyle(0x3dff7a, 0.12).fillRect(0, 0, W, H);
+      const x = k * W;
+      g.fillStyle(0x7dff9a, 0.55).fillRect(x - 3 * u, 0, 6 * u, H);
+      g.fillStyle(0x7dff9a, 0.15).fillRect(x - 60 * u, 0, 60 * u, H);
+      this.fxText.setFontSize(Math.round(14 * u)).setColor('#7dff9a').setPosition(16 * u, H / 2).setText('SATELLITE PASS · ACQUIRING');
+    } else {
+      this.fxText.setColor('#bfe6ff');
+    }
   }
 
   private onAiThinking(player: number): void {
@@ -439,10 +572,39 @@ export class HudScene extends Phaser.Scene {
     this.btnShield.setVisible(shieldCount > 0 || !!cur.shield);
     this.btnShield.setLabel(cur.shield ? `${SHIELDS[cur.shield.kind].name.split(' ')[0].toUpperCase()} ${Math.ceil(cur.shield.hp)}` : `SHIELD ×${shieldCount}`);
     this.btnShield.setEnabled(act && !!shieldKind && !cur.usedShieldThisTurn);
-    this.btnFuel.setVisible(cur.items.fuel > 0);
     this.btnFuel.setLabel(`FUEL ×${cur.items.fuel}`);
     this.btnFuel.setEnabled(act && cur.items.fuel > 0 && !cur.usedFuelThisTurn);
-    const human = this.session.ai.findIndex((a) => a == null);
+    this.btnScan.setLabel(`SCAN ×${cur.items.scan}`);
+    this.btnScan.setEnabled(act && cur.items.scan > 0 && !cur.usedScanThisTurn);
+    this.btnDrone.setLabel(`DRONE ×${cur.items.drone}`);
+    this.btnDrone.setEnabled(act && cur.items.drone > 0 && !cur.usedDroneThisTurn);
+    const firstTurn = cur.turnsThisRound <= 1;
+    const pendingMine = s.pending.some((p) => p.player === cur.id);
+    this.btnStrike.setLabel(firstTurn ? 'STRIKE ⏳' : 'AIR STRIKE');
+    this.btnStrike.setEnabled(act && cur.items.airstrike > 0 && !firstTurn && !pendingMine);
+    this.btnRod.setLabel(firstTurn ? 'ROD ⏳' : 'ROD');
+    this.btnRod.setEnabled(act && cur.items.rod > 0 && !firstTurn && !pendingMine);
+    // place owned gear into the action grid
+    const show: [Button, boolean][] = [
+      [this.btnShield, shieldCount > 0 || !!cur.shield],
+      [this.btnFuel, cur.items.fuel > 0],
+      [this.btnScan, cur.items.scan > 0],
+      [this.btnDrone, cur.items.drone > 0],
+      [this.btnStrike, cur.items.airstrike > 0],
+      [this.btnRod, cur.items.rod > 0],
+    ];
+    const human = this.battle.viewer;
+    const mineShown = human < 0 || cur.id === human;
+    let slot = 0;
+    for (const [b, on] of show) {
+      const vis = on && mineShown && !this.battle.droneMode && !this.battle.targeting && slot < this.actionSlots.length;
+      b.setVisible(vis);
+      if (vis) {
+        const p = this.actionSlots[slot++];
+        b.setPosition(p.x, p.y);
+      }
+    }
+    this.drawOverlays();
     this.creditsText.setText(human >= 0 ? `₵ ${s.players[human].credits}` : '');
 
 
@@ -458,19 +620,21 @@ export class HudScene extends Phaser.Scene {
         g.lineStyle(2, PAL.team[t.id], 1).strokeRoundedRect(r.x, r.y, r.w, r.h, 6);
       }
       const cls = TANK_CLASSES[t.cls];
+      const hidden = !this.battle.canSee(t.id);
       const hp = this.battle.displayHp(t.id);
       const frac = Math.max(0, hp / cls.hp);
       const bx = r.x + 8 * u;
       const bw = r.w - 16 * u;
       const by = r.y + r.h - 14 * u;
       g.fillStyle(0x0b0d09, 1).fillRect(bx, by, bw, 7 * u);
-      g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 7 * u);
+      if (!hidden) g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 7 * u);
       for (let i = 1; i < 10; i++) g.fillStyle(0x0b0d09, 0.6).fillRect(bx + (bw * i) / 10, by, 1, 7 * u);
       this.nameText[t.id].setText(`${TEAM_NAMES[t.id]} · ${cls.name.toUpperCase()}`);
-      this.hpText[t.id].setText(`${Math.max(0, Math.round(hp))} HP${t.parachutes > 0 ? '  ⛉' : ''}`);
+      this.hpText[t.id].setText(hidden ? 'HIDDEN' : `${Math.max(0, Math.round(hp))} HP${t.parachutes > 0 ? '  ⛉' : ''}`);
     }
 
-    this.roundText.setText(`ROUND ${s.round}   ${TEAM_NAMES[0]} ${s.scores[0]} – ${s.scores[1]} ${TEAM_NAMES[1]}`);
+    const sc = this.battle.displayScores;
+    this.roundText.setText(`ROUND ${s.round}   ${TEAM_NAMES[0]} ${sc[0]} – ${sc[1]} ${TEAM_NAMES[1]}`);
     const w = s.wind;
     const arrows = w === 0 ? '' : (w > 0 ? '▶' : '◀').repeat(Math.ceil(Math.abs(w) / 3.4));
     this.windText.setText(w === 0 ? 'WIND · CALM' : w > 0 ? `WIND ${Math.abs(w)} ${arrows}` : `${arrows} ${Math.abs(w)} WIND`);
@@ -483,6 +647,7 @@ export class HudScene extends Phaser.Scene {
     const fr = this.layoutRects.fuel;
     const maxFuel = TANK_CLASSES[cur.cls].fuel;
     this.fuelText.setText(`FUEL ${Math.floor(cur.fuel)}/${maxFuel}`);
+    if (this.battle.droneMode || this.battle.targeting) return;
     g.fillStyle(0x0b0d09, 0.85).fillRect(fr.x, fr.y, fr.w, fr.h);
     g.fillStyle(PAL.amberHex, 1).fillRect(fr.x, fr.y, (fr.w * Math.min(cur.fuel, maxFuel)) / maxFuel, fr.h);
     g.lineStyle(1, PAL.hudLine, 0.8).strokeRect(fr.x, fr.y, fr.w, fr.h);

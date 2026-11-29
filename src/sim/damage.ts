@@ -68,12 +68,12 @@ export interface HitResult {
 }
 
 /** Apply damage through the tank's force field first, then its HP. */
-export function hitTank(tank: Tank, amount: number, fromCluster = false): HitResult {
+export function hitTank(tank: Tank, amount: number, fromCluster = false, shieldMult = 1): HitResult {
   let absorbed = 0;
   let shieldBroke = false;
   let rest = amount;
   if (tank.shield && rest > 0) {
-    const mult = fromCluster ? SHIELDS[tank.shield.kind].clusterMult : 1;
+    const mult = (fromCluster ? SHIELDS[tank.shield.kind].clusterMult : 1) * shieldMult;
     const want = rest * mult;
     const take = Math.min(tank.shield.hp, want);
     tank.shield.hp -= take;

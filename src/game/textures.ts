@@ -186,6 +186,32 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.lineStyle(1, 0x6b694f, 1);
     for (const x of [16, 30, 44]) g.lineBetween(x, 3, x, 21);
   });
+  // Fire support & recon art
+  gen('jet', 120, 34, () => {
+    const body = [
+      { x: 2, y: 18 }, { x: 22, y: 14 }, { x: 70, y: 13 }, { x: 104, y: 15 }, { x: 118, y: 18 },
+      { x: 104, y: 21 }, { x: 70, y: 23 }, { x: 22, y: 22 },
+    ];
+    g.fillStyle(0x4a5056, 1).fillPoints(body, true);
+    g.fillStyle(0x3a3f44, 1).fillTriangle(48, 18, 82, 18, 40, 33); // wing
+    g.fillStyle(0x3a3f44, 1).fillTriangle(10, 16, 24, 16, 6, 2); // tail fin
+    g.fillStyle(0x8fb6c9, 0.9).fillEllipse(96, 15, 14, 5); // canopy
+    g.fillStyle(0xffb347, 0.9).fillTriangle(2, 15, 2, 21, -8, 18);
+  });
+  gen('bomb', 14, 6, () => {
+    g.fillStyle(0x2d3134, 1).fillEllipse(6, 3, 12, 6);
+    g.fillStyle(0x1d2022, 1).fillTriangle(11, 3, 14, 0, 14, 6);
+  });
+  gen('drone', 30, 12, () => {
+    g.fillStyle(0x2e3430, 1).fillRoundedRect(8, 4, 14, 6, 2);
+    g.lineStyle(2, 0x2e3430, 1).lineBetween(2, 4, 28, 4);
+    g.fillStyle(0x9aa59e, 0.8).fillEllipse(3, 3, 8, 2).fillEllipse(27, 3, 8, 2);
+    g.fillStyle(0xd94b3d, 1).fillCircle(15, 10, 1.5);
+  });
+  gen('rod', 6, 64, () => {
+    for (let i = 0; i < 64; i += 2) g.fillStyle(0xffffff, (i / 64) * 0.9).fillRect(1, i, 4, 2);
+    g.fillStyle(0xe8f4ff, 1).fillRect(0, 56, 6, 8);
+  });
   g.destroy();
 
   // Parallax ridgelines, drawn at half resolution.
