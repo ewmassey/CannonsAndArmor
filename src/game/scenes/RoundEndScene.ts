@@ -26,8 +26,12 @@ export class RoundEndScene extends Phaser.Scene {
       data.winner === null
         ? 'ROUND DRAWN'
         : data.matchOver
-          ? `${TEAM_NAMES[data.winner]} WINS THE MATCH`
-          : `${TEAM_NAMES[data.winner]} TAKES ROUND ${session.state.round}`;
+          ? session.isAi(data.winner)
+            ? 'DEFEAT — BRAVO WINS THE MATCH'
+            : 'VICTORY — YOU WIN THE MATCH'
+          : session.isAi(data.winner)
+            ? `${TEAM_NAMES[data.winner]} TAKES ROUND ${session.state.round}`
+            : `YOU TAKE ROUND ${session.state.round}`;
     this.add
       .text(W / 2, H / 2 - 70 * u, data.matchOver ? '▮ MISSION COMPLETE' : '▮ ROUND OVER', { fontFamily: FONT_MONO, fontSize: `${Math.round(12 * u)}px`, color: PAL.hudDim })
       .setOrigin(0.5);
@@ -58,7 +62,7 @@ export class RoundEndScene extends Phaser.Scene {
   }
 
   private rematch(old: Session): void {
-    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: old.setup.classes }, old.handoff);
+    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: old.setup.classes }, old.ai);
     this.registry.set('session', session);
     this.scene.stop('Hud');
     this.scene.stop('Battle');

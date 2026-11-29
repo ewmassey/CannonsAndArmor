@@ -1,7 +1,13 @@
 import Phaser from 'phaser';
 import {
+  COLS,
   FPS,
+  POWER_TO_SPEED,
+  ROWS,
   SimEvent,
+  Terrain,
+  planDrive,
+  planShot,
   TANK_CLASSES,
   TANK_H,
   WORLD_H,
@@ -45,6 +51,13 @@ export class BattleScene extends Phaser.Scene {
   private following = false;
   /** Round-end overlay is up: input stays locked until the next round starts. */
   private roundOver = false;
+  /** An AI turn should start once the current playback finishes. */
+  private pendingAi = false;
+  /** Whose turn the screen is showing (lags the sim while a shot is animated). */
+  displayTurn = 0;
+  private tracer!: Phaser.GameObjects.Graphics;
+  /** Each tank's most recent shell path, drawn faintly to help adjust aim. */
+  private lastPaths: (number[] | null)[] = [null, null];
 
   constructor() {
     super('Battle');
@@ -66,6 +79,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.preview = this.add.graphics().setDepth(20);
     this.overlay = this.add.graphics().setDepth(30);
+    this.tracer = this.add.graphics().setDepth(21);
 
     this.smokeFx = this.add.particles(0, 0, 'smoke', {
       emitting: false,
@@ -187,6 +201,10 @@ export class BattleScene extends Phaser.Scene {
       .catch((err) => console.error(err))
       .finally(() => {
         if (animated && !this.roundOver) this.session.busy = false;
+        if (this.pendingAi) {
+          this.pendingAi = false;
+          void this.runAiTurn();
+        }
       });
   }
 
@@ -198,13 +216,11 @@ export class BattleScene extends Phaser.Scene {
         break;
       case 'turnStart': {
         await this.wait(350);
+        this.displayTurn = ev.player;
         sfx.radio();
         this.events.emit('turn', ev);
         await this.focusCurrent(700);
-        if (this.session.handoff) {
-          this.session.busy = true;
-          await new Promise<void>((resolve) => this.scene.launch('Handoff', { player: ev.player, wind: ev.wind, onClose: resolve }));
-        }
+        if (this.session.isAi(ev.player)) this.pendingAi = true;
         break;
       }
       case 'moved': {
@@ -221,6 +237,9 @@ export class BattleScene extends Phaser.Scene {
       case 'explosion':
         this.playExplosion(ev);
         await this.wait(250);
+        break;
+      case 'collapse':
+        await this.playCollapse(ev.rect);
         break;
       case 'damage': {
         const v = this.views[ev.tank];
@@ -253,6 +272,8 @@ export class BattleScene extends Phaser.Scene {
       v.root.destroy();
     }
     this.views = [];
+    this.lastPaths = [null, null];
+    this.displayTurn = s.turn;
     this.terrainR.resetScorch();
     this.terrainR.drawAll(s.terrain);
     for (const t of s.tanks) {
@@ -295,8 +316,12 @@ export class BattleScene extends Phaser.Scene {
     // recoil
     this.tweens.add({ targets: v.root, x: v.root.x - Math.cos((ev.angle * Math.PI) / 180) * 3, duration: 60, yoyo: true });
 
-    const shell = this.add.image(mx, my, 'shell').setDepth(22);
     const cam = this.cameras.main;
+    // Big, bright shell with a glow so it is easy to follow, sized in screen pixels.
+    const px = DPR / cam.zoom; // world units per css pixel
+    const glow = this.add.image(mx, my, 'flash').setDepth(21).setTint(0xffa63d).setBlendMode(Phaser.BlendModes.ADD).setScale((44 * px) / 64);
+    const shell = this.add.image(mx, my, 'shell').setDepth(22).setScale(Math.max(1, (10 * px) / 7));
+    const color = PAL.team[ev.tank];
     this.following = true;
     cam.startFollow(shell, false, 0.12, 0.12);
     const frames = path.length / 2;
@@ -313,7 +338,18 @@ export class BattleScene extends Phaser.Scene {
         const y = path[i * 2 + 1] + (path[j * 2 + 1] - path[i * 2 + 1]) * k;
         shell.setRotation(Math.atan2(path[j * 2 + 1] - path[i * 2 + 1], path[j * 2] - path[i * 2]));
         shell.setPosition(x, y);
-        if (this.time.now - lastTrail > 24) {
+        glow.setPosition(x, y).setAlpha(0.75 + 0.25 * Math.sin(this.time.now / 40));
+        // tracer line behind the shell
+        const tg = this.tracer;
+        tg.clear();
+        tg.lineStyle(3 * px, color, 0.9);
+        tg.beginPath();
+        tg.moveTo(path[0], path[1]);
+        const from = Math.max(0, i - 400);
+        for (let q = from; q <= i; q += 2) tg.lineTo(path[q * 2], path[q * 2 + 1]);
+        tg.lineTo(x, y);
+        tg.strokePath();
+        if (this.time.now - lastTrail > 20) {
           this.trailFx.emitParticleAt(x, y, 1);
           lastTrail = this.time.now;
         }
@@ -327,6 +363,9 @@ export class BattleScene extends Phaser.Scene {
     cam.stopFollow();
     this.following = false;
     shell.destroy();
+    glow.destroy();
+    this.tracer.clear();
+    this.lastPaths[ev.tank] = path;
     if (!ev.impact) {
       this.floatText(Phaser.Math.Clamp(path[path.length - 2], 40, WORLD_W - 40), Phaser.Math.Clamp(path[path.length - 1], 40, WORLD_H - 60), 'OFF MAP', PAL.hudDim);
       await this.wait(500);
@@ -335,8 +374,18 @@ export class BattleScene extends Phaser.Scene {
 
   private playExplosion(ev: Extract<SimEvent, { e: 'explosion' }>): void {
     const s = this.session.state;
-    this.terrainR.addScorch(s.terrain, ev.x, ev.y, ev.crater);
-    this.terrainR.drawRect(s.terrain, ev.rect);
+    let view: Terrain = s.terrain;
+    if (ev.pre) {
+      // Show the crater as blasted, before loose ground falls (that's the 'collapse' event).
+      const w = ev.pre.c1 - ev.pre.c0;
+      view = { cells: new Uint8Array(s.terrain.cells) };
+      for (let r = 0; r < ROWS; r++) view.cells.set(ev.pre.cells.subarray(r * w, r * w + w), r * COLS + ev.pre.c0);
+      this.terrainR.addScorch(view, ev.x, ev.y, ev.crater);
+      this.terrainR.drawRect(view, { c0: ev.pre.c0, r0: 0, c1: ev.pre.c1, r1: ROWS });
+    } else {
+      this.terrainR.addScorch(s.terrain, ev.x, ev.y, ev.crater);
+      this.terrainR.drawRect(s.terrain, ev.rect);
+    }
     const size = ev.radius;
     sfx.explosion(size);
     const flash = this.add.image(ev.x, ev.y, 'flash').setDepth(28).setTint(0xffc46b).setBlendMode(Phaser.BlendModes.ADD).setScale(size / 22);
@@ -347,6 +396,23 @@ export class BattleScene extends Phaser.Scene {
     this.cameras.main.shake(260, Math.min(0.02, 0.004 + size / 6000));
     if (ev.ammo === 'he') this.cameras.main.flash(120, 255, 210, 140, true);
     if (typeof navigator.vibrate === 'function') navigator.vibrate(size > 40 ? 60 : 30);
+  }
+
+  private async playCollapse(rect: { c0: number; r0: number; c1: number; r1: number }): Promise<void> {
+    await this.wait(300);
+    const s = this.session.state;
+    const x0 = rect.c0 * 2;
+    const x1 = rect.c1 * 2;
+    for (let x = x0; x < x1; x += 12) {
+      let y = 0;
+      while (y < WORLD_H && !s.terrain.cells[Math.floor(y / 2) * COLS + Math.floor(x / 2)]) y += 2;
+      this.dustFx.explode(2, x, y);
+    }
+    this.smokeFx.explode(4, (x0 + x1) / 2, rect.r1 * 2);
+    sfx.thud();
+    this.cameras.main.shake(220, 0.005);
+    this.terrainR.drawRect(s.terrain, { c0: rect.c0 - 26, r0: 0, c1: rect.c1 + 26, r1: ROWS });
+    await this.wait(250);
   }
 
   private async playFall(ev: Extract<SimEvent, { e: 'fell' }>): Promise<void> {
@@ -399,7 +465,7 @@ export class BattleScene extends Phaser.Scene {
 
   private floatText(x: number, y: number, s: string, color: string): void {
     const t = this.add
-      .text(x, y, s, { fontFamily: FONT_MONO, fontSize: `${Math.round(18 / this.cameras.main.zoom * DPR * 0.9)}px`, color, stroke: '#111', strokeThickness: 4 })
+      .text(x, y, s, { fontFamily: FONT_MONO, fontSize: `${Math.round((24 / this.cameras.main.zoom) * DPR)}px`, color, stroke: '#111', strokeThickness: 5 })
       .setOrigin(0.5)
       .setDepth(40);
     this.tweens.add({ targets: t, y: y - 40, alpha: 0, duration: 1400, ease: 'Sine.easeOut', onComplete: () => t.destroy() });
@@ -434,10 +500,20 @@ export class BattleScene extends Phaser.Scene {
       g.fillStyle(0x0d0f0b, 0.75).fillRect(bx - sw, by - sw, bw + 2 * sw, 5 + 2 * sw);
       g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 5);
       g.fillStyle(PAL.team[t.id], 1).fillRect(bx, by - 3 - sw, 8, 2);
-      if (isTurn && !this.session.busy) {
+      if (isTurn && (!this.session.busy || this.session.isAi(t.id))) {
         // active-unit marker
         const bob = Math.sin(this.time.now / 220) * 3;
         g.fillStyle(PAL.amberHex, 1).fillTriangle(v.root.x - 6, by - 14 + bob, v.root.x + 6, by - 14 + bob, v.root.x, by - 6 + bob);
+      }
+    }
+    // Faint trail of each tank's last shot (helps adjust aim).
+    if (s.phase === 'aiming' && !this.following) {
+      for (const t of s.tanks) {
+        const p = this.lastPaths[t.id];
+        if (!p) continue;
+        const own = t.id === s.turn;
+        g.fillStyle(PAL.team[t.id], own ? 0.55 : 0.3);
+        for (let i = 0; i < p.length / 2; i += 4) g.fillCircle(p[i * 2], p[i * 2 + 1], 2.2 * sw);
       }
     }
     this.drawPreview();
@@ -447,20 +523,69 @@ export class BattleScene extends Phaser.Scene {
     const s = this.session.state;
     const g = this.preview;
     g.clear();
-    if (this.session.busy || s.phase !== 'aiming') return;
+    if (this.session.busy || s.phase !== 'aiming' || this.session.isAi(s.turn)) return;
     const t = this.session.current;
+    const sw = DPR / this.cameras.main.zoom;
     const { angle, power } = this.session.aim;
     // Only the first ~15% of the arc is shown (GDD §8): estimate flight time, show a slice of it.
-    const v = power * 10;
+    const v = power * POWER_TO_SPEED;
     const tFlight = Math.max(0.6, (2 * v * Math.abs(Math.sin((angle * Math.PI) / 180))) / 600);
+    g.fillStyle(0x0d0f0b, 0.5);
     const frames = Math.max(6, Math.round(tFlight * 0.15 * FPS));
     const res = simulateShot(s.terrain, s.tanks, t, angle, power, s.wind, false, frames);
     const p = res.path;
     const step = Math.max(1, Math.floor(frames / 10));
     for (let i = 0, n = 0; i < p.length / 2; i += step, n++) {
       const a = 1 - i / (p.length / 2);
-      g.fillStyle(0xf3e6b5, 0.85 * a).fillCircle(p[i * 2], p[i * 2 + 1], 2.4);
+      g.fillStyle(0x0d0f0b, 0.6 * a).fillCircle(p[i * 2], p[i * 2 + 1], 4.5 * sw);
+      g.fillStyle(0xfff0c0, a).fillCircle(p[i * 2], p[i * 2 + 1], 3.2 * sw);
     }
+  }
+
+  private nextFrame(): Promise<void> {
+    return new Promise((r) => this.events.once('postupdate', () => r()));
+  }
+
+  /** Play the AI's turn: think, maybe drive, swing the barrel, fire. */
+  private async runAiTurn(): Promise<void> {
+    const sess = this.session;
+    const me = sess.state.turn;
+    const diff = sess.ai[me];
+    if (!diff || sess.state.phase !== 'aiming') return;
+    sess.busy = true;
+    this.events.emit('aiThinking', me);
+    await this.wait(700);
+    const drive = planDrive(sess.state, diff);
+    if (drive) {
+      let moved = 0;
+      while (moved < drive.dist && sess.state.turn === me && sess.state.phase === 'aiming') {
+        const evs = sess.send({ t: 'move', dir: drive.dir, dist: 2 });
+        if (!evs.some((e) => e.e === 'moved')) break;
+        moved += 2;
+        if (moved % 8 === 0) sfx.engine();
+        await this.nextFrame();
+      }
+      await this.queue;
+      if (sess.state.turn !== me || sess.state.phase !== 'aiming') return;
+      sess.busy = true;
+    }
+    const cmd = planShot(sess.state, diff);
+    if (cmd.t !== 'fire') return;
+    // swing the barrel to the firing solution
+    const from = { ...sess.aim };
+    await this.tween({
+      targets: { k: 0 },
+      k: 1,
+      duration: 700,
+      ease: 'Sine.easeInOut',
+      onUpdate: (tw) => {
+        const k = tw.getValue() ?? 0;
+        sess.aim = { angle: Math.round(from.angle + (cmd.angle - from.angle) * k), power: Math.round(from.power + (cmd.power - from.power) * k) };
+      },
+    });
+    sess.aim = { angle: cmd.angle, power: cmd.power };
+    await this.wait(250);
+    sess.send(cmd);
   }
 
   /** HP as currently displayed (lags the sim while a shot is being animated). */

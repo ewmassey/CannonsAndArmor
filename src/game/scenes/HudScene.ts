@@ -26,6 +26,7 @@ export class HudScene extends Phaser.Scene {
   private callout!: Phaser.GameObjects.Text;
   private aimText!: Phaser.GameObjects.Text;
   private fuelText!: Phaser.GameObjects.Text;
+  private ammoInfo!: Phaser.GameObjects.Text;
 
   private btnLeft!: Button;
   private btnRight!: Button;
@@ -80,6 +81,7 @@ export class HudScene extends Phaser.Scene {
     this.callout = txt(22, PAL.hudText, FONT_HEAD).setOrigin(0.5).setAlpha(0).setStroke('#0d0f0b', 6);
     this.aimText = txt(14).setOrigin(0.5);
     this.fuelText = txt(11, PAL.hudDim);
+    this.ammoInfo = txt(12, PAL.hudText).setOrigin(1, 1).setStroke('#0d0f0b', 4);
 
     this.btnLeft = new Button(this, 0, 0, { w: 10, h: 10, label: '◀', hold: true });
     this.btnRight = new Button(this, 0, 0, { w: 10, h: 10, label: '▶', hold: true });
@@ -95,9 +97,11 @@ export class HudScene extends Phaser.Scene {
     this.layout();
     this.scale.on('resize', this.layout, this);
     this.battle.events.on('turn', this.onTurn, this);
+    this.battle.events.on('aiThinking', this.onAiThinking, this);
     this.events.once('shutdown', () => {
       this.scale.off('resize', this.layout, this);
       this.battle.events.off('turn', this.onTurn, this);
+      this.battle.events.off('aiThinking', this.onAiThinking, this);
     });
 
     this.setupPointers();
@@ -176,13 +180,19 @@ export class HudScene extends Phaser.Scene {
       const x = W - R - m - cw / 2 - (AMMO_ORDER.length - 1 - i) * (cw + 6 * u);
       this.ammoBtns[a]!.resize(cw, ch, Math.round(12 * u)).setPosition(x, chipsY);
     });
+    this.ammoInfo
+      .setFontSize(fs(12))
+      .setPosition(W - R - m, chipsY - ch / 2 - 6 * u)
+      .setWordWrapWidth(Math.min(W * 0.5, 330 * u))
+      .setAlign('right');
   }
 
   // -------------------------------------------------------------------------------------
   // Input
 
   private canAct(): boolean {
-    return !this.session.busy && this.session.state.phase === 'aiming' && !this.pauseLayer;
+    const s = this.session;
+    return !s.busy && s.state.phase === 'aiming' && !s.isAi(s.state.turn) && !this.pauseLayer;
   }
 
   private setAim(angle: number, power: number): void {
@@ -308,8 +318,15 @@ export class HudScene extends Phaser.Scene {
     });
   }
 
+  private onAiThinking(player: number): void {
+    this.callout.setText(`${TEAM_NAMES[player]} — TARGETING…`).setColor(PAL.teamCss[player]).setAlpha(1);
+    this.tweens.killTweensOf(this.callout);
+    this.tweens.add({ targets: this.callout, alpha: 0, delay: 900, duration: 500 });
+  }
+
   private onTurn(ev: { player: number }): void {
-    this.callout.setText(`${TEAM_NAMES[ev.player]} — YOUR SHOT`).setColor(PAL.teamCss[ev.player]).setAlpha(1);
+    const label = this.session.isAi(ev.player) ? `${TEAM_NAMES[ev.player]} — ENEMY TURN` : `${TEAM_NAMES[ev.player]} — YOUR SHOT`;
+    this.callout.setText(label).setColor(PAL.teamCss[ev.player]).setAlpha(1);
     this.tweens.killTweensOf(this.callout);
     this.tweens.add({ targets: this.callout, alpha: 0, delay: 1300, duration: 700 });
   }
@@ -346,7 +363,7 @@ export class HudScene extends Phaser.Scene {
 
   update(_t: number, dtMs: number): void {
     const s = this.session.state;
-    const cur = this.session.current;
+    const cur = s.tanks[this.battle.displayTurn] ?? this.session.current;
     const act = this.canAct();
 
     // keyboard / held buttons
@@ -390,6 +407,13 @@ export class HudScene extends Phaser.Scene {
       b.setActive(cur.ammoSel === a);
     }
 
+    const info: Record<AmmoId, string> = {
+      standard: 'STD · Standard shell. Unlimited, reliable.',
+      he: 'HE · High-Explosive: huge blast hurts anything nearby. Use when close but not exact.',
+      ap: 'AP · Armor-Piercing: tiny blast, massive damage on a direct hit. Best vs the heavy Bulwark.',
+    };
+    this.ammoInfo.setText(act ? info[cur.ammoSel] : '').setVisible(act);
+
     // readouts
     const u = this.u;
     const g = this.gfx;
@@ -397,7 +421,7 @@ export class HudScene extends Phaser.Scene {
     for (const t of s.tanks) {
       const r = this.layoutRects.hp[t.id];
       panel(g, r.x, r.y, r.w, r.h);
-      if (t.id === s.turn && s.phase === 'aiming') {
+      if (t.id === this.battle.displayTurn && s.phase === 'aiming') {
         g.lineStyle(2, PAL.team[t.id], 1).strokeRoundedRect(r.x, r.y, r.w, r.h, 6);
       }
       const cls = TANK_CLASSES[t.cls];

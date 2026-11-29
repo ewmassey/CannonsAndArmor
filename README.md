@@ -8,12 +8,16 @@ Once deployed: **https://ewmassey.github.io/CannonsAndArmor/**
 
 On iPhone/iPad, tap **Share → Add to Home Screen** to play full-screen like an app.
 
-**M1 prototype:** 1v1 pass-and-play on one device, best of 3 rounds.
+**Current build:** you against an AI opponent (Recruit / Regular / Veteran), best of 3 rounds. Online play against a friend on their own device is next.
 - **Drag** on the battlefield to aim: the drag direction sets the angle and its length sets the power.
 - Use the **− / +** buttons to fine-tune angle and power.
 - Hold **◀ ▶** to drive. Driving uses fuel, which refills every turn.
-- Pick your ammo: **STD** (unlimited), **HE** (big blast) or **AP** (pierces armor).
-- Watch the **wind**. If the ground under you is blown away, your **parachute** saves you once per round.
+- Pick your ammo:
+  - **STD** (Standard): unlimited and reliable.
+  - **HE** (High-Explosive): a huge blast that hurts anything nearby and digs big craters. Use it when you're close but not exact.
+  - **AP** (Armor-Piercing): a tiny blast but massive damage on a direct hit, best against the heavily armored Bulwark.
+- Watch the **wind**. Ground with nothing under it collapses. If you fall, your **parachute** saves you once per round.
+- A faint dotted line shows each tank's last shot, to help you adjust.
 - **Keyboard:** ←/→ drive · ↑/↓ angle · W/S power · 1–3 ammo · Space fire · +/− zoom · C recenter · Esc pause.
 
 ## Develop

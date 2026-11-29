@@ -1,7 +1,6 @@
 import Phaser from 'phaser';
 import { BattleScene } from './game/scenes/BattleScene';
 import { BootScene } from './game/scenes/BootScene';
-import { HandoffScene } from './game/scenes/HandoffScene';
 import { HudScene } from './game/scenes/HudScene';
 import { MenuScene } from './game/scenes/MenuScene';
 import { RoundEndScene } from './game/scenes/RoundEndScene';
@@ -24,7 +23,7 @@ const game = new Phaser.Game({
   fps: { panicMax: 20 },
   render: { antialias: true, powerPreference: 'high-performance' },
   disableContextMenu: true,
-  scene: [BootScene, MenuScene, BattleScene, HudScene, HandoffScene, RoundEndScene],
+  scene: [BootScene, MenuScene, BattleScene, HudScene, RoundEndScene],
 });
 
 let pending = 0;

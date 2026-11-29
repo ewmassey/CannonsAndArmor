@@ -2,7 +2,7 @@ import { AMMO, AmmoId, ROUNDS_TO_WIN, TankClassId, WIND_MAX, WIND_MIN, WIND_STEP
 import { directDamage, distToTank, splashDamage } from './damage';
 import { simulateShot } from './projectile';
 import { Rng } from './rng';
-import { DirtyRect, Terrain, carveCircle, createEmptyTerrain, fillTerrain, generateHeights } from './terrain';
+import { COLS, DirtyRect, ROWS, Terrain, carveCircle, collapseTerrain, createEmptyTerrain, fillTerrain, generateHeights } from './terrain';
 import { FallResult, Tank, applyDamage, clampAngle, clampPower, createTank, moveTank, restingY, settleTank } from './tank';
 
 export type Phase = 'aiming' | 'roundOver' | 'matchOver';
@@ -42,7 +42,18 @@ export type SimEvent =
   | { e: 'aimed'; tank: number; angle: number; power: number }
   | { e: 'ammoSelected'; tank: number; ammo: AmmoId }
   | { e: 'shot'; tank: number; ammo: AmmoId; angle: number; power: number; path: number[]; impact: { x: number; y: number; tankId: number | null } | null }
-  | { e: 'explosion'; x: number; y: number; ammo: AmmoId; radius: number; crater: number; rect: DirtyRect }
+  | {
+      e: 'explosion';
+      x: number;
+      y: number;
+      ammo: AmmoId;
+      radius: number;
+      crater: number;
+      rect: DirtyRect;
+      /** Terrain columns c0..c1 (all rows) right after the blast, before loose ground fell. */
+      pre?: { c0: number; c1: number; cells: Uint8Array };
+    }
+  | { e: 'collapse'; rect: DirtyRect }
   | { e: 'damage'; tank: number; amount: number; hp: number; source: 'direct' | 'splash' | 'fall' }
   | ({ e: 'fell'; tank: number } & FallResult)
   | { e: 'destroyed'; tank: number }
@@ -127,7 +138,10 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
   if (shot.impact) {
     const { x, y, tankId } = shot.impact;
     const rect = carveCircle(s.terrain, x, y, ammo.crater);
-    events.push({ e: 'explosion', x, y, ammo: ammoId, radius: ammo.radius, crater: ammo.crater, rect });
+    const pre = snapshotColumns(s.terrain, rect.c0 - 26, rect.c1 + 26);
+    const fell = collapseTerrain(s.terrain, rect.c0, rect.c1);
+    events.push({ e: 'explosion', x, y, ammo: ammoId, radius: ammo.radius, crater: ammo.crater, rect, pre: fell ? pre : undefined });
+    if (fell) events.push({ e: 'collapse', rect: fell });
     for (const t of s.tanks) {
       if (!t.alive) continue;
       let amount: number;
@@ -157,6 +171,15 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
   });
 
   if (!checkRoundEnd(s, events)) nextTurn(s, events);
+}
+
+function snapshotColumns(t: Terrain, c0: number, c1: number): { c0: number; c1: number; cells: Uint8Array } {
+  const a = Math.max(0, c0);
+  const b = Math.min(COLS, c1);
+  const w = b - a;
+  const cells = new Uint8Array(w * ROWS);
+  for (let r = 0; r < ROWS; r++) cells.set(t.cells.subarray(r * COLS + a, r * COLS + b), r * w);
+  return { c0: a, c1: b, cells };
 }
 
 /** Apply one command for the current player. Invalid commands are ignored (no events). */

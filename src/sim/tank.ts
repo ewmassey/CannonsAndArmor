@@ -51,9 +51,12 @@ export interface FallResult {
 
 const FOOT_HALF = 16;
 const FOOT_STEP = 4;
-const CLIMB_PROBE = 12;
+/** Highest bump (world units) a tank can roll over in one 2-unit step. */
+const STEP_UP = 7;
+/** Overall slope is judged over this many units so small grit doesn't block movement. */
+const SLOPE_WINDOW = 16;
 const MOVE_STEP = 2;
-const SNAP_DROP = 8;
+const SNAP_DROP = 10;
 
 export function createTank(id: number, cls: TankClassId, x: number, y: number): Tank {
   const c = TANK_CLASSES[cls];
@@ -127,12 +130,15 @@ export function moveTank(t: Terrain, tank: Tank, dir: 1 | -1, dist: number): num
   while (moved + MOVE_STEP <= dist + 1e-9) {
     const nx = tank.x + dir * MOVE_STEP;
     if (nx < EDGE_MARGIN || nx > WORLD_W - EDGE_MARGIN) break;
-    const probeFrom = tank.y - CLIMB_PROBE;
+    const probeFrom = tank.y - STEP_UP;
     const ny = restingY(t, nx, probeFrom);
-    if (ny <= probeFrom) break; // wall taller than we can probe
+    if (ny <= probeFrom) break; // a wall taller than a bump
+    // Judge steepness over a longer window: ground height under the tank's back vs the new front.
+    const backY = restingY(t, nx - dir * SLOPE_WINDOW, tank.y - SLOPE_WINDOW * MAX_SLOPE_RISE);
+    const longRise = Math.min(backY, tank.y) - ny;
+    if (longRise / SLOPE_WINDOW > MAX_SLOPE_RISE) break;
     const rise = tank.y - ny;
-    const slope = rise / MOVE_STEP;
-    if (slope > MAX_SLOPE_RISE) break;
+    const slope = Math.max(0, longRise) / SLOPE_WINDOW;
     let mult = 1;
     if (rise > 0) mult = 1 + UPHILL_EXTRA_MULT * Math.min(1, slope / MAX_SLOPE_RISE) * cls.slopeFuelMult;
     else if (rise < 0) mult = DOWNHILL_MULT;

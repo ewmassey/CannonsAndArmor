@@ -245,3 +245,52 @@ describe('determinism', () => {
     expect(hashState(a)).not.toBe(hashState(b));
   });
 });
+
+describe('collapse', () => {
+  it('floating dirt falls and steep walls slump', async () => {
+    const { collapseTerrain, surfaceY } = await import('../../src/sim');
+    const t = flatTerrain(800);
+    // carve a cave under the surface: the roof should fall in
+    carveCircle(t, 1000, 860, 40);
+    expect(cellAt(t, 500, 405)).toBe(DIRT); // roof still hanging
+    const r = collapseTerrain(t, 470, 530);
+    expect(r).not.toBeNull();
+    expect(cellAt(t, 500, 405)).toBe(EMPTY);
+    // no overhangs left in those columns
+    for (let c = 470; c < 530; c++) {
+      let seenSolid = false;
+      for (let row = 0; row < 600; row++) {
+        const v = cellAt(t, c, row);
+        if (v !== EMPTY) seenSolid = true;
+        else expect(seenSolid).toBe(false);
+      }
+    }
+    // the surface around the hole is no steeper than the angle of repose
+    for (let x = 900; x < 1100; x += 2) expect(Math.abs(surfaceY(t, x + 2) - surfaceY(t, x))).toBeLessThanOrEqual(2 * 2 + 0.01);
+  });
+});
+
+describe('ai', () => {
+  it('a veteran lands shots close to the target', async () => {
+    const { planShot, planDrive } = await import('../../src/sim');
+    let hits = 0;
+    let n = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const { state } = createMatch({ seed, classes: ['bulwark', 'jackal'] });
+      const target = state.tanks[1 - state.turn];
+      const hpBefore = target.hp;
+      const drive = planDrive(state, 'veteran');
+      if (drive) applyCommand(state, { t: 'move', ...drive });
+      applyCommand(state, planShot(state, 'veteran'));
+      n++;
+      if (target.hp < hpBefore) hits++;
+    }
+    expect(hits).toBeGreaterThanOrEqual(Math.ceil(n * 0.6));
+  });
+  it('plans are deterministic', async () => {
+    const { planShot } = await import('../../src/sim');
+    const a = createMatch({ seed: 5, classes: ['bulwark', 'jackal'] }).state;
+    const b = createMatch({ seed: 5, classes: ['bulwark', 'jackal'] }).state;
+    expect(planShot(a, 'regular')).toEqual(planShot(b, 'regular'));
+  });
+});
