@@ -16,9 +16,9 @@ import {
   cloneState,
   cosDeg,
   createEmptyTerrain,
-  createMatch,
+  createMatch as createRawMatch,
   createTank,
-  directDamage,
+  directHit,
   fillTerrain,
   hashState,
   moveTank,
@@ -32,6 +32,14 @@ import {
 } from '../../src/sim';
 
 const COLS = 1500;
+
+/** A match past the round-1 shop (both players ready, nothing bought). */
+function createMatch(setup: Parameters<typeof createRawMatch>[0]) {
+  const m = createRawMatch(setup);
+  applyCommand(m.state, { t: 'ready', player: 0 });
+  applyCommand(m.state, { t: 'ready', player: 1 });
+  return m;
+}
 function flatTerrain(y = 800) {
   const t = createEmptyTerrain();
   fillTerrain(t, new Array(COLS).fill(y));
@@ -161,7 +169,7 @@ describe('movement & falling', () => {
 
 describe('damage', () => {
   it('AP beats Standard against heavy armor, HE splashes widest', () => {
-    expect(directDamage(AMMO.ap, 'bulwark')).toBeGreaterThan(directDamage(AMMO.standard, 'bulwark'));
+    expect(directHit(AMMO.ap, 'bulwark', 'front', 1, 'jackal').damage).toBeGreaterThan(directHit(AMMO.standard, 'bulwark', 'front', 1, 'jackal').damage);
     expect(splashDamage(AMMO.he, 40)).toBeGreaterThan(0);
     expect(splashDamage(AMMO.standard, 40)).toBe(0);
     expect(splashDamage(AMMO.he, 0)).toBe(AMMO.he.splash);
@@ -202,7 +210,11 @@ describe('match', () => {
     while (state.phase !== 'matchOver' && guard++ < 10) {
       const ev = applyCommand(state, forceKillShot(state));
       expect(ev.some((e) => e.e === 'roundEnd')).toBe(true);
-      if (state.phase === 'roundOver') applyCommand(state, { t: 'nextRound' });
+      if (state.phase === 'roundOver') {
+        applyCommand(state, { t: 'nextRound' });
+        applyCommand(state, { t: 'ready', player: 0 });
+        applyCommand(state, { t: 'ready', player: 1 });
+      }
     }
     expect(state.phase).toBe('matchOver');
     expect(Math.max(...state.scores)).toBe(2);
@@ -213,6 +225,13 @@ describe('match', () => {
 
 describe('determinism', () => {
   const log: Command[] = [
+    { t: 'buy', player: 0, item: 'he' },
+    { t: 'buy', player: 1, item: 'he' },
+    { t: 'buy', player: 1, item: 'shieldLight' },
+    { t: 'buy', player: 0, item: 'ap' },
+    { t: 'buy', player: 1, item: 'ap' },
+    { t: 'ready', player: 0 },
+    { t: 'ready', player: 1 },
     { t: 'move', dir: 1, dist: 40 },
     { t: 'selectAmmo', ammo: 'he' },
     { t: 'fire', ammo: 'he', angle: 50, power: 70 },
@@ -228,16 +247,16 @@ describe('determinism', () => {
     return hashState(s);
   };
   it('same seed + same commands => same final state', () => {
-    const a = createMatch({ seed: 1234, classes: ['bulwark', 'jackal'] }).state;
-    const b = createMatch({ seed: 1234, classes: ['bulwark', 'jackal'] }).state;
+    const a = createRawMatch({ seed: 1234, classes: ['bulwark', 'jackal'] }).state;
+    const b = createRawMatch({ seed: 1234, classes: ['bulwark', 'jackal'] }).state;
     expect(run(a, log)).toBe(run(b, log));
   });
   it('a cloned mid-match state continues identically', () => {
-    const a = createMatch({ seed: 99, classes: ['jackal', 'bulwark'] }).state;
-    run(a, log.slice(0, 4));
+    const a = createRawMatch({ seed: 99, classes: ['jackal', 'bulwark'] }).state;
+    run(a, log.slice(0, 9));
     const b = cloneState(a);
     expect(hashState(b)).toBe(hashState(a));
-    expect(run(a, log.slice(4))).toBe(run(b, log.slice(4)));
+    expect(run(a, log.slice(9))).toBe(run(b, log.slice(9)));
   });
   it('different seeds give different maps', () => {
     const a = createMatch({ seed: 1, classes: ['bulwark', 'jackal'] }).state;

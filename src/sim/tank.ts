@@ -1,7 +1,7 @@
 import {
-  AMMO,
   AMMO_ORDER,
   AmmoId,
+  ShieldId,
   DOWNHILL_MULT,
   EDGE_MARGIN,
   FALL_DMG_PER_10,
@@ -31,8 +31,17 @@ export interface Tank {
   alive: boolean;
   facing: 1 | -1;
   fuel: number;
+  /** Parachutes left this round (the free one plus any bought extras). */
   parachutes: number;
+  /** How many of `parachutes` are bought extras (used last, carried to the next round). */
+  chuteExtra: number;
   autoChute: boolean;
+  /** Owned shields and fuel canisters (not yet used). */
+  items: Record<ShieldId | 'fuel', number>;
+  /** Active force field. */
+  shield: { kind: ShieldId; hp: number } | null;
+  usedShieldThisTurn: boolean;
+  usedFuelThisTurn: boolean;
   /** Absolute aim angle in whole degrees: 0 = right, 90 = up, 180 = left. */
   angle: number;
   power: number;
@@ -69,7 +78,7 @@ export function createTank(id: number, cls: TankClassId, x: number, y: number): 
   const c = TANK_CLASSES[cls];
   const facing: 1 | -1 = x < WORLD_W / 2 ? 1 : -1;
   const ammo = {} as Record<AmmoId, number>;
-  for (const a of AMMO_ORDER) ammo[a] = AMMO[a].stock;
+  for (const a of AMMO_ORDER) ammo[a] = a === 'standard' ? Infinity : 0;
   return {
     id,
     cls,
@@ -80,7 +89,12 @@ export function createTank(id: number, cls: TankClassId, x: number, y: number): 
     facing,
     fuel: c.fuel,
     parachutes: 1,
+    chuteExtra: 0,
     autoChute: true,
+    items: { shieldLight: 0, shieldHeavy: 0, deflector: 0, fuel: 0 },
+    shield: null,
+    usedShieldThisTurn: false,
+    usedFuelThisTurn: false,
     angle: facing === 1 ? 45 : 135,
     power: 65,
     ammo,
@@ -173,6 +187,7 @@ export function settleTank(t: Terrain, tank: Tank, wind: number): FallResult | n
   const res: FallResult = { fromX: tank.x, fromY: tank.y, toX: tank.x, toY: g, parachute: false, damage: 0 };
   if (d > FALL_SAFE && tank.parachutes > 0 && tank.autoChute) {
     tank.parachutes -= 1;
+    tank.chuteExtra = Math.min(tank.chuteExtra, tank.parachutes); // the free one goes first
     res.parachute = true;
     const nx = Math.max(EDGE_MARGIN, Math.min(WORLD_W - EDGE_MARGIN, tank.x + (wind * d * PARACHUTE_DRIFT) / 10));
     res.toX = nx;

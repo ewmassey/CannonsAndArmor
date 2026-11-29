@@ -34,13 +34,14 @@ export const EDGE_MARGIN = 30;
 
 export const ROUNDS_TO_WIN = 2; // best of 3
 
-export type TankClassId = 'bulwark' | 'jackal';
+export type TankClassId = 'bulwark' | 'jackal' | 'longbow' | 'hornet';
 
 export interface TankClass {
   id: TankClassId;
   name: string;
+  role: string;
   hp: number;
-  /** Front / Side / Rear / Top. M1 uses the average; M2 enables facing. */
+  /** Front / Side / Rear / Top. */
   armor: [number, number, number, number];
   fuel: number;
   elevMin: number;
@@ -49,41 +50,48 @@ export interface TankClass {
   sight: number;
   /** Multiplier on the uphill surcharge (Jackal: half fuel on slopes). */
   slopeFuelMult: number;
+  /** Damage multiplier for this tank's own shells. */
+  gunMult: number;
+  /** Extra multiplier when this tank's shell hits a TOP face (Longbow). */
+  topBonus: number;
+  /** Fraction of the arc shown in the aim preview (Hornet's sensor suite). */
+  previewFrac: number;
+  perk: string;
 }
 
 export const TANK_CLASSES: Record<TankClassId, TankClass> = {
   bulwark: {
-    id: 'bulwark',
-    name: 'Bulwark',
-    hp: 120,
-    armor: [60, 40, 25, 20],
-    fuel: 40,
-    elevMin: 0,
-    elevMax: 70,
-    maxPower: 100,
-    sight: 400,
-    slopeFuelMult: 1,
+    id: 'bulwark', name: 'Bulwark', role: 'Heavy', hp: 120, armor: [60, 40, 25, 20], fuel: 40,
+    elevMin: 0, elevMax: 70, maxPower: 100, sight: 400, slopeFuelMult: 1,
+    gunMult: 1, topBonus: 1, previewFrac: 0.15, perk: 'Thick front armor. Slow, thirsty.',
   },
   jackal: {
-    id: 'jackal',
-    name: 'Jackal',
-    hp: 70,
-    armor: [30, 20, 15, 10],
-    fuel: 120,
-    elevMin: 0,
-    elevMax: 80,
-    maxPower: 95,
-    sight: 650,
-    slopeFuelMult: 0.5,
+    id: 'jackal', name: 'Jackal', role: 'Scout', hp: 70, armor: [30, 20, 15, 10], fuel: 120,
+    elevMin: 0, elevMax: 80, maxPower: 95, sight: 650, slopeFuelMult: 0.5,
+    gunMult: 1, topBonus: 1, previewFrac: 0.15, perk: 'Fast. Half fuel on slopes.',
+  },
+  longbow: {
+    id: 'longbow', name: 'Longbow', role: 'Howitzer', hp: 85, armor: [35, 25, 20, 15], fuel: 50,
+    elevMin: 20, elevMax: 88, maxPower: 110, sight: 400, slopeFuelMult: 1,
+    gunMult: 1, topBonus: 1.2, previewFrac: 0.15, perk: '+20% on roof hits. Cannot fire flat.',
+  },
+  hornet: {
+    id: 'hornet', name: 'Hornet', role: 'Sensors / EW', hp: 80, armor: [30, 25, 20, 15], fuel: 80,
+    elevMin: 0, elevMax: 75, maxPower: 90, sight: 450, slopeFuelMult: 1,
+    gunMult: 0.75, topBonus: 1, previewFrac: 0.3, perk: 'Sensor suite: longer aim preview. Gun -25%.',
   },
 };
 
-export type AmmoId = 'standard' | 'he' | 'ap';
+export const CLASS_ORDER: TankClassId[] = ['bulwark', 'jackal', 'longbow', 'hornet'];
+
+export type AmmoId = 'standard' | 'he' | 'ap' | 'cluster' | 'earthmover';
 
 export interface Ammo {
   id: AmmoId;
   name: string;
   short: string;
+  /** 'shell' explodes on impact; 'cluster' splits at the apex; 'dirt' builds a mound. */
+  kind: 'shell' | 'cluster' | 'dirt';
   /** Direct-hit damage. */
   damage: number;
   penetration: number;
@@ -91,14 +99,89 @@ export interface Ammo {
   splash: number;
   radius: number;
   crater: number;
-  /** Per-round stock; Infinity = unlimited. */
-  stock: number;
+  /** Glances off below this impact angle (as sin) if it can't penetrate. AP: 12°, others: 20°. */
+  ricochetSin?: number;
 }
 
 export const AMMO: Record<AmmoId, Ammo> = {
-  standard: { id: 'standard', name: 'Standard 105', short: 'STD', damage: 30, penetration: 40, splash: 15, radius: 30, crater: 28, stock: Infinity },
-  he: { id: 'he', name: 'High-Explosive', short: 'HE', damage: 20, penetration: 15, splash: 40, radius: 65, crater: 55, stock: 3 },
-  ap: { id: 'ap', name: 'Armor-Piercing', short: 'AP', damage: 55, penetration: 90, splash: 5, radius: 10, crater: 10, stock: 3 },
+  standard: { id: 'standard', name: 'Standard 105', short: 'STD', kind: 'shell', damage: 30, penetration: 40, splash: 15, radius: 30, crater: 28 },
+  he: { id: 'he', name: 'High-Explosive', short: 'HE', kind: 'shell', damage: 20, penetration: 15, splash: 40, radius: 65, crater: 55 },
+  ap: { id: 'ap', name: 'Armor-Piercing', short: 'AP', kind: 'shell', damage: 55, penetration: 90, splash: 5, radius: 10, crater: 10, ricochetSin: 0.208 },
+  cluster: { id: 'cluster', name: 'Cluster', short: 'CLU', kind: 'cluster', damage: 0, penetration: 0, splash: 0, radius: 0, crater: 0 },
+  earthmover: { id: 'earthmover', name: 'Earthmover', short: 'DIRT', kind: 'dirt', damage: 0, penetration: 0, splash: 0, radius: 55, crater: 0 },
 };
 
-export const AMMO_ORDER: AmmoId[] = ['standard', 'he', 'ap'];
+/** The five bomblets a Cluster shell releases at the top of its arc. */
+export const BOMBLET: Ammo = { id: 'cluster', name: 'Bomblet', short: 'CLU', kind: 'shell', damage: 15, penetration: 20, splash: 15, radius: 25, crater: 18 };
+export const CLUSTER_COUNT = 5;
+export const CLUSTER_SPREAD = 55; // horizontal speed added per bomblet step
+
+export const AMMO_ORDER: AmmoId[] = ['standard', 'he', 'ap', 'cluster', 'earthmover'];
+
+// --- Defense ----------------------------------------------------------------------------
+
+export type ShieldId = 'shieldLight' | 'shieldHeavy' | 'deflector';
+
+export interface ShieldDef {
+  id: ShieldId;
+  name: string;
+  hp: number;
+  /** Multiplier on damage the shield takes from Cluster bomblets. */
+  clusterMult: number;
+  /** Chance to bend an incoming shell instead of being hit. */
+  deflectChance: number;
+}
+
+export const SHIELDS: Record<ShieldId, ShieldDef> = {
+  shieldLight: { id: 'shieldLight', name: 'Light shield', hp: 25, clusterMult: 1, deflectChance: 0 },
+  shieldHeavy: { id: 'shieldHeavy', name: 'Heavy shield', hp: 60, clusterMult: 1.5, deflectChance: 0 },
+  deflector: { id: 'deflector', name: 'Deflector', hp: 30, clusterMult: 1, deflectChance: 0.4 },
+};
+export const SHIELD_ORDER: ShieldId[] = ['shieldHeavy', 'deflector', 'shieldLight'];
+export const SHIELD_RADIUS = 36;
+export const DEFLECT_DEG = 25;
+
+// --- Shop & economy ------------------------------------------------------------------------
+
+export type ItemId = Exclude<AmmoId, 'standard'> | ShieldId | 'parachute' | 'fuel';
+
+export interface ShopItem {
+  id: ItemId;
+  name: string;
+  short: string;
+  category: 'Ammo' | 'Defense' | 'Utility';
+  cost: number;
+  limit: number;
+  desc: string;
+}
+
+export const SHOP: ShopItem[] = [
+  { id: 'he', name: 'High-Explosive', short: 'HE', category: 'Ammo', cost: 150, limit: 3, desc: 'Huge blast that hurts anything nearby and digs big craters. Use when close but not exact.' },
+  { id: 'ap', name: 'Armor-Piercing', short: 'AP', category: 'Ammo', cost: 200, limit: 3, desc: 'Tiny blast, massive damage on a DIRECT hit. Rarely bounces off.' },
+  { id: 'cluster', name: 'Cluster', short: 'CLU', category: 'Ammo', cost: 350, limit: 3, desc: 'Splits into 5 bomblets at the top of its arc. Great vs shields.' },
+  { id: 'earthmover', name: 'Earthmover', short: 'DIRT', category: 'Ammo', cost: 150, limit: 3, desc: 'Builds a mound of dirt where it lands: instant cover, or box an enemy in.' },
+  { id: 'shieldLight', name: 'Light shield', short: 'LIGHT', category: 'Defense', cost: 150, limit: 3, desc: 'Force field that absorbs 25 damage.' },
+  { id: 'shieldHeavy', name: 'Heavy shield', short: 'HEAVY', category: 'Defense', cost: 350, limit: 3, desc: 'Absorbs 60 damage. Weak to Cluster bomblets (+50%).' },
+  { id: 'deflector', name: 'Deflector', short: 'DEFL', category: 'Defense', cost: 500, limit: 3, desc: '40% chance to bend incoming shells away. Absorbs 30 damage.' },
+  { id: 'parachute', name: 'Extra parachute', short: 'CHUTE', category: 'Utility', cost: 75, limit: 2, desc: 'Saves you from one more fall this round (you always get one free).' },
+  { id: 'fuel', name: 'Fuel canister', short: 'FUEL', category: 'Utility', cost: 60, limit: 3, desc: '+50 fuel for one turn. Drive further to flank or escape.' },
+];
+
+export const SHOP_BY_ID = Object.fromEntries(SHOP.map((i) => [i.id, i])) as Record<ItemId, ShopItem>;
+export const FUEL_CANISTER = 50;
+
+export const ECONOMY = {
+  start: 500,
+  perTurn: 50,
+  perDamage: 2,
+  kill: 250,
+  survive: 150,
+};
+
+export type Inventory = Record<ItemId, number>;
+
+export function emptyInventory(): Inventory {
+  const inv = {} as Inventory;
+  for (const i of SHOP) inv[i.id] = 0;
+  return inv;
+}
