@@ -1,7 +1,7 @@
 # CannonsAndArmor — Game Design Document
 
-> Status: **Draft v0.1**. All numbers are starting points for playtesting, not final balance.
-> Decisions still needed are collected in [Open Questions](#14-open-questions).
+> Status: **Draft v0.2**. All numbers are starting points for playtesting, not final balance.
+> Key decisions are recorded in [Decisions](#14-decisions).
 
 ## Contents
 1. [Pitch & Pillars](#1-pitch--pillars)
@@ -23,13 +23,14 @@
 11. [Multiplayer](#11-multiplayer)
 12. [Tech Direction](#12-tech-direction)
 13. [MVP Scope & Milestones](#13-mvp-scope--milestones)
-14. [Open Questions](#14-open-questions)
+14. [Decisions](#14-decisions)
 
 ---
 
 ## 1. Pitch & Pillars
 
-**Pitch.** CannonsAndArmor is a turn-based, side-view artillery game set on a grounded, modern battlefield.
+**Pitch.** CannonsAndArmor is a turn-based, side-view artillery game set on a grounded, **near-future** battlefield
+(about 10–20 years from now, where shield emitters and drone warfare are standard kit).
 Players command tanks across destructible terrain. They read the wind, set angle and power, and land shells
 where the armor is thinnest. The battlefield is hidden by fog of war, so you have to *find* the enemy before
 you can hit them. You do that with recon drones, satellite scans and muzzle flashes. On top of that sit drone
@@ -304,14 +305,17 @@ Air strikes are the most expensive and most spectacular thing in the game.
 | **Skirmish vs AI** | M2 | 1v1 and up to 1v3 |
 | **Pass & Play** | M1 | Same device. When fog of war is on, a "**hand the device to Player 2**" cover screen appears between turns |
 | **Online, Live** | M4 | Invite link, everyone online at once with turn timers |
-| **Online, Async** | M4 | Play your turn whenever you like, within 24 h |
+| **Online, Async** | M4.5 | Play your turn whenever you like, within 24 h |
 
-Formats: 1v1, free-for-all for up to 4, and 2v2.
+Formats: **1v1 first.** Free-for-all for up to 4 and 2v2 come in M5.
+Fog of war is **on in every mode**.
 
 ### 7a. Art & Audio Direction
 
 **Grounded military, not cartoony.**
 
+- **Near-future touch:** hardware looks believable but a step ahead: angular composite armor, sensor masts,
+  shield emitter pods, slim drone racks. Avoid sci-fi chrome and glowing everything.
 - **Palette:** muted and realistic: olive drab, tan, gunmetal, desert sand, snow camo, overcast skies.
   Each map is tied to a time of day: dawn, midday or dusk.
 - **Rendering:** side-view 2D with 3–4 parallax layers (ridgelines, haze, burned-out structures, power lines).
@@ -381,7 +385,7 @@ your turn starting (where supported), scalable HUD text, an option to reduce cam
 Light, and **never pay-to-win**.
 - **Unlocks:** camo patterns, decals, barrel tips, wreck smoke colors and radio callsigns, earned through play.
 - **Tanks:** all four classes can be played from the start. Variants (cosmetic, or a sidegrade later) unlock with XP.
-- **Monetization:** none at first. Cosmetics might be sold later; to be decided.
+- **Monetization:** **none.** The game is free, with no ads, no purchases and no accounts beyond what online rooms need.
 
 ---
 
@@ -452,20 +456,27 @@ game is the only option that covers all of those with one codebase and no app st
 | **M2: Depth** | Credits and shop, force fields, full armor facing and ricochets, all 4 classes, AI opponent (3 levels) | Play solo against the AI and win by flanking |
 | **M3: Fog & fire support** | Fog of war, ghost markers, muzzle flash, sound bearing, smoke, flares, satellite scan, air strikes with full animation, pass-the-device cover screen | Hunt hidden enemies and call in a jet |
 | **M3.5: Drone warfare** | Recon, Strike, Bomber and Loitering drones, the drone feed overlay, EW jammer, flak, CIWS, Hornet class perks | Fight a drone-versus-counter-drone duel |
-| **M4: Online** | Invite-link rooms, live and async play, reconnecting, push notifications, server-checked replays | Send a link to a friend on Android and play |
+| **M4: Online (live)** | Invite-link rooms, live 1v1 with turn timers, reconnecting, server-checked replays | Send a link to a friend on Android and play together right away |
+| **M4.5: Online (async)** | 24 h turns, push notifications and "your turn" links | Play a match over a day |
 | **M5: Polish & content** | 3 more maps, 2v2 and FFA, cosmetics and progression, replays and kill cams, optional Capacitor store builds | — |
 
 ---
 
-## 14. Open Questions
+## 14. Decisions
 
-1. **Match length.** Best of 3 rounds by default, or a single round?
-2. **Field resupply.** Should buying mid-round end your turn (current proposal), or be a minor action at a +50% price?
-3. **Fog of war default.** On by default everywhere, or only in "Tactical" mode, with a simpler "Classic" mode that has it off?
-4. **Team sizes.** Is 1v1 the focus, or do you want 2v2 early? It affects M4 networking scope.
-5. **Live vs async.** Which matters more to you for playing with friends: live play together, or async over a day?
-6. **Air strike limits.** Once per round at 1500 credits: right, or should it be once per *match*?
-7. **Drone control.** Is 8 s of steering right, or would a simpler "tap the target, it flies there" be better on a phone?
-8. **Art.** Should the prototype start with CC0 placeholder art, or do you have an artist or art source in mind?
-9. **Name / setting.** Should it be a fictional world with invented factions, or an unnamed generic modern setting?
-10. **Monetization.** Is it free with no money involved, or might it be sold or have cosmetics later?
+All the open questions from v0.1 have been answered (2026-11-29):
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Match length | **Best of 3 rounds.** Credits carry over between rounds |
+| 2 | Field resupply | **Ends your turn**, at normal prices |
+| 3 | Fog of war | **On everywhere** by default. It is a core mechanic |
+| 4 | Team sizes | **1v1 first.** 2v2 and free-for-all come in M5 |
+| 5 | Online play | **Both. Live first** (M4), then async (M4.5) |
+| 6 | Air strike | **Once per round**, 1500 credits |
+| 7 | Drone control | **Live steering**, 8 s, through the thermal drone feed |
+| 8 | Prototype art | **CC0 placeholders**, with sources listed in `ASSETS.md` |
+| 9 | Setting | **Near-future.** Grounded military, a step beyond today, which explains force fields and drone swarms |
+| 10 | Monetization | **Free, no money.** A game for you and your friends |
+
+New open questions get added here as they come up during prototyping.
