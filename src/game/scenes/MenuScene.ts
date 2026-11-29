@@ -1,31 +1,24 @@
 import Phaser from 'phaser';
-import { DIFFICULTIES, Difficulty, TANK_CLASSES, TankClassId } from '../../sim';
+import { CLASS_ORDER, DIFFICULTIES, Difficulty, TANK_CLASSES, TankClassId } from '../../sim';
 import { Session } from '../session';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES, loadPref, savePref } from '../style';
 import { Button } from '../ui';
 import { isMuted, setMuted, unlockAudio } from '../sfx';
 
-const CLASS_ORDER: TankClassId[] = ['bulwark', 'jackal'];
 
 const HOW_TO = [
-  'You command ALPHA (blue). The computer commands BRAVO (orange).',
+  'You command ALPHA (blue) against the AI (orange). Win 2 rounds.',
   '',
-  'DRAG on the battlefield to aim:',
-  '  direction = angle, length = power.',
-  'Fine-tune with the  − / +  buttons.',
-  'Hold  ◀ ▶  to drive (uses fuel each turn).',
-  'AMMO:',
-  '  STD  Standard shell. Unlimited. Reliable all-rounder.',
-  '  HE   High-Explosive. Huge blast: hurts anything nearby',
-  '       and digs big craters. Best when you are close, not exact.',
-  '  AP   Armor-Piercing. Tiny blast but massive damage on a',
-  '       DIRECT hit, especially against the heavy Bulwark.',
-  'Watch the WIND. It pushes every shell.',
-  'Craters can drop tanks: a parachute saves you once.',
-  'First to win 2 rounds takes the match.',
+  'AIM: drag on the battlefield (direction = angle, length = power),',
+  '     fine-tune with − / +.  DRIVE: hold ◀ ▶ (fuel refills each turn).',
+  'SHOP before each round with credits you earn from turns, hits and kills.',
+  'ARMOR: fronts are thick. Hit the REAR or come down on the ROOF.',
+  '       Shallow hits on thick armor can RICOCHET.',
+  'SHIELDS absorb damage; raise one with the SHIELD button.',
+  'Watch the WIND. Loose ground collapses; a parachute saves you once.',
   '',
-  'Keys: ←/→ drive · ↑/↓ angle · W/S power · 1-3 ammo · Space fire',
-  'Pinch / wheel to zoom · two fingers or right-drag to pan',
+  'Keys: ←/→ drive · ↑/↓ angle · W/S power · 1-5 ammo · Q shield',
+  '      E fuel · Space fire · pinch / wheel zoom · Esc pause',
 ];
 
 export class MenuScene extends Phaser.Scene {
@@ -121,7 +114,7 @@ export class MenuScene extends Phaser.Scene {
       const flip = p === 1;
       const k = 1.6 * u;
       const ty = rowY + 56 * u;
-      add(this.add.image(x, ty - 17 * k, 'barrel').setOrigin(0, 0.5).setScale(k).setRotation(flip ? -Math.PI + 0.5 : -0.5));
+      add(this.add.image(x, ty - 17 * k, cls.id === 'longbow' ? 'barrel_long' : 'barrel').setOrigin(0, 0.5).setScale(k).setRotation(flip ? -Math.PI + 0.5 : -0.5));
       add(this.add.image(x - (flip ? -1 : 1) * k, ty - 12 * k, `turret_${cls.id}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip));
       add(this.add.image(x, ty, `hull_${cls.id}_${p}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip));
       if (p === 1) {
@@ -147,7 +140,7 @@ export class MenuScene extends Phaser.Scene {
       }
       add(
         this.add
-          .text(x, btn.y + 80 * u, `HP ${cls.hp}  ·  FUEL ${cls.fuel}  ·  ELEV ${cls.elevMax}°`, {
+          .text(x, btn.y + 80 * u, `${cls.role.toUpperCase()} · HP ${cls.hp} · FUEL ${cls.fuel}\n${cls.perk}`, {
             fontFamily: FONT_MONO,
             fontSize: `${Math.round(11 * u)}px`,
             color: PAL.hudDim,

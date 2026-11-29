@@ -158,8 +158,7 @@ Every tank has unlimited **Standard** shells. Everything else is bought (see §5
 | Shield HP absorbed for a teammate (later) | +1 per HP |
 
 - **Shop:** a full shop between rounds that doesn't use any time.
-- **Field resupply:** a mid-round buy menu. It is a *major action*, which means it ends your turn, so there is a
-  real price to buying mid-fight. Prices are the same as in the shop.
+- **No mid-round buying** (decision 14): shop between rounds only.
 - Credits carry over between rounds within a match and reset when the match ends.
 
 ### 5b. Defensive Gear
@@ -453,13 +452,11 @@ game is the only option that covers all of those with one codebase and no app st
 | Milestone | Scope | You can… |
 |---|---|---|
 | **M1: Playable core** | 1 map (Ridgeline), 2 tanks (Bulwark, Jackal), Standard/HE/AP, wind, destructible terrain, fuel movement, parachutes, fall damage, pass-and-play 1v1, deployed to a public link | Play a full match against a friend on one phone |
-| **M2: Depth** | Credits and shop, force fields, full armor facing and ricochets, all 4 classes, AI opponent (3 levels) | Play solo against the AI and win by flanking |
-| **M3: Fog & fire support** | Fog of war, ghost markers, muzzle flash, sound bearing, smoke, flares, satellite scan, air strikes with full animation, pass-the-device cover screen | Hunt hidden enemies and call in a jet |
-| **M3.5: Drone warfare** | Recon, Strike, Bomber and Loitering drones, the drone feed overlay, EW jammer, flak, CIWS, Hornet class perks | Fight a drone-versus-counter-drone duel |
-| **M4: Online (live)** | Invite-link rooms, live 1v1 with turn timers, reconnecting, server-checked replays | Send a link to a friend on Android and play together right away |
-| **M4.5: Online (async)** | 24 h turns, push notifications and "your turn" links | Play a match over a day |
-| **M5: Polish & content** | 3 more maps, 2v2 and FFA, cosmetics and progression, replays and kill cams, optional Capacitor store builds | — |
-
+| **M2: Depth** ✅ | Credits and shop between rounds, force fields (light/heavy/deflector), armor facing and ricochets, Cluster and Earthmover, all 4 classes (Hornet has a placeholder **sensor suite** perk until drones arrive), AI opponent with 3 levels that shops and raises shields | Out-think the AI: flank for rear hits, lob onto roofs, outspend it |
+| **M3: Fog & fire support** | Fog of war, ghost markers, muzzle flash, sound bearing, smoke, flares, satellite scan, air strikes with full animation | Hunt hidden enemies and call in a jet |
+| **M3.5: Drone warfare** | Recon, Strike, Bomber and Loitering drones, the drone feed overlay, EW jammer, flak, CIWS, Hornet class drone perks | Fight a drone-versus-counter-drone duel |
+| **M4: Polish & content** | More maps, more AI behaviors, cosmetics and progression, replays and kill cams | — |
+| **M5: Online (last)** | Invite-link rooms, live then async 1v1, reconnecting, server-checked replays; optional app-store builds | Send a link to a friend on Android and play |
 ---
 
 ## 14. Decisions
@@ -469,7 +466,7 @@ All the open questions from v0.1 have been answered (2026-11-29):
 | # | Topic | Decision |
 |---|---|---|
 | 1 | Match length | **Best of 3 rounds.** Credits carry over between rounds |
-| 2 | Field resupply | **Ends your turn**, at normal prices |
+| 2 | Field resupply | ~~Ends your turn~~, superseded by decision 14 (shop between rounds only) |
 | 3 | Fog of war | **On everywhere** by default. It is a core mechanic |
 | 4 | Team sizes | **1v1 first.** 2v2 and free-for-all come in M5 |
 | 5 | Online play | **Both. Live first** (M4), then async (M4.5) |
@@ -480,5 +477,8 @@ All the open questions from v0.1 have been answered (2026-11-29):
 | 10 | Monetization | **Free, no money.** A game for you and your friends |
 | 11 | Local play | **No pass-and-play.** Play against the AI (added after M1 playtest), or online with a friend on their own device (M4) |
 | 12 | Terrain | Ground with nothing under it **collapses**, and steep walls slump (added after M1 playtest) |
+| 13 | Roadmap | **Multiplayer last**, after all single-player content |
+| 14 | Shop | **Between rounds only** (no mid-round field resupply) |
+| 15 | Armor UI | Hit callouts ("ROOF HIT ×1.4", "RICOCHET") plus an aim hint showing which face points at you |
 
 New open questions get added here as they come up during prototyping.

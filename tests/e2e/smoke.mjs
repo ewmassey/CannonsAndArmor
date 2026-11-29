@@ -48,6 +48,21 @@ async function run(name, ctxOpts) {
       return { turn: s.state.turn, phase: s.state.phase, busy: s.busy, aim: s.aim, turnNumber: s.state.turnNumber };
     });
 
+  // Shop: buy a light shield and an HE shell, then deploy.
+  await page.waitForFunction(() => window.__cna.game.scene.isActive('Shop'), null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const s = window.__cna.session;
+    s.send({ t: 'buy', player: 0, item: 'shieldLight' });
+    s.send({ t: 'buy', player: 0, item: 'he' });
+  });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${shots}${name}-2-shop.png` });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__cna.session.state.phase === 'aiming', null, { timeout: 10000 });
+  const bought = await page.evaluate(() => window.__cna.session.state.tanks[0].items.shieldLight);
+  if (bought !== 1) fail(`${name}: shop purchase did not reach the tank`);
+
   // Wait for the player's turn (the AI may go first).
   const myTurn = () =>
     page.waitForFunction(
@@ -73,6 +88,12 @@ async function run(name, ctxOpts) {
   await page.mouse.up();
   const aimed = await state();
   if (aimed.aim.angle === before.aim.angle && aimed.aim.power === before.aim.power) fail(`${name}: drag did not change aim`);
+
+  // Raise the shield
+  await page.keyboard.press('KeyQ');
+  await page.waitForTimeout(600);
+  const shield = await page.evaluate(() => window.__cna.session.state.tanks[0].shield?.kind);
+  if (shield !== 'shieldLight') fail(`${name}: Q did not raise the shield (got ${shield})`);
 
   // Drive a little
   await page.keyboard.down(dir === 1 ? 'ArrowRight' : 'ArrowLeft');
@@ -106,7 +127,7 @@ async function run(name, ctxOpts) {
 
   await browser.close();
   if (errors.length) fail(`${name}: console errors:\n${errors.join('\n')}`);
-  console.log(`✓ ${name}: menu → aim → drive → fire → AI turn → back to player`);
+  console.log(`✓ ${name}: menu → shop → shield → aim → drive → fire → AI turn → back to player`);
 }
 
 let code = 0;

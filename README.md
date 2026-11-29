@@ -8,7 +8,7 @@ Once deployed: **https://ewmassey.github.io/CannonsAndArmor/**
 
 On iPhone/iPad, tap **Share → Add to Home Screen** to play full-screen like an app.
 
-**Current build:** you against an AI opponent (Recruit / Regular / Veteran), best of 3 rounds. Online play against a friend on their own device is next.
+**Current build:** you against an AI opponent (Recruit / Regular / Veteran), best of 3 rounds, with a shop between rounds. Online play against a friend comes last on the roadmap.
 - **Drag** on the battlefield to aim: the drag direction sets the angle and its length sets the power.
 - Use the **− / +** buttons to fine-tune angle and power.
 - Hold **◀ ▶** to drive. Driving uses fuel, which refills every turn.
@@ -16,9 +16,12 @@ On iPhone/iPad, tap **Share → Add to Home Screen** to play full-screen like an
   - **STD** (Standard): unlimited and reliable.
   - **HE** (High-Explosive): a huge blast that hurts anything nearby and digs big craters. Use it when you're close but not exact.
   - **AP** (Armor-Piercing): a tiny blast but massive damage on a direct hit, best against the heavily armored Bulwark.
+- **Shop** before each round with credits from turns, hits and kills: special ammo, force fields, parachutes, fuel.
+- **Armor:** fronts are thick. Hit the **rear** or drop onto the **roof**. Shallow hits on thick armor can **ricochet**. The label over the enemy shows which side faces you.
+- Raise a bought **shield** with the SHIELD button (Q).
 - Watch the **wind**. Ground with nothing under it collapses. If you fall, your **parachute** saves you once per round.
 - A faint dotted line shows each tank's last shot, to help you adjust.
-- **Keyboard:** ←/→ drive · ↑/↓ angle · W/S power · 1–3 ammo · Space fire · +/− zoom · C recenter · Esc pause.
+- **Keyboard:** ←/→ drive · ↑/↓ angle · W/S power · 1–5 ammo · Q shield · E fuel · Space fire · +/− zoom · C recenter · Esc pause.
 
 ## Develop
 ```bash

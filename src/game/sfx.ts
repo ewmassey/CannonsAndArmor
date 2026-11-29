@@ -84,6 +84,10 @@ export const sfx = {
     burst({ dur: 0.12, gain: 0.12, freq: 4000, freqEnd: 2500, q: 4 });
     tone({ dur: 0.08, gain: 0.08, freq: 1200, freqEnd: 1200, type: 'square', delay: 0.02 });
   },
+  ricochet(): void {
+    tone({ dur: 0.35, gain: 0.25, freq: 2600, freqEnd: 900, type: 'triangle' });
+    burst({ dur: 0.1, gain: 0.3, freq: 5000, freqEnd: 2000, q: 3 });
+  },
   engine(): void {
     tone({ dur: 0.12, gain: 0.05, freq: 70, freqEnd: 60, type: 'sawtooth' });
   },

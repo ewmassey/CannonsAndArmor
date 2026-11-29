@@ -42,6 +42,47 @@ function hullJackal(g: G, team: number): void {
   g.fillStyle(PAL.team[team], 1).fillTriangle(15, 6.5, 19, 8.5, 15, 10.5);
 }
 
+function hullLongbow(g: G, team: number): void {
+  g.fillStyle(PAL.track, 1).fillRoundedRect(2, 12, 44, 8, 4);
+  g.fillStyle(PAL.wheel, 1);
+  for (let i = 0; i < 6; i++) g.fillCircle(7 + i * 7, 16, 2.6);
+  const body = [{ x: 1, y: 12 }, { x: 3, y: 4 }, { x: 44, y: 4 }, { x: 47, y: 8 }, { x: 46, y: 12 }];
+  g.fillStyle(0x6b6a48, 1).fillPoints(body, true);
+  g.fillStyle(0x83825a, 1).fillRect(4, 4, 39, 2);
+  g.fillStyle(0x4b4a30, 1).fillRect(2, 10, 43, 3);
+  g.fillStyle(0x4b4a30, 0.9).fillRect(6, 7, 3, 3).fillRect(11, 7, 3, 3).fillRect(16, 7, 3, 3); // ammo racks
+  g.lineStyle(1.5, PAL.team[team], 0.95).strokePoints(body, true);
+  g.fillStyle(PAL.team[team], 1).fillTriangle(30, 6, 34, 8, 30, 10);
+}
+
+function hullHornet(g: G, team: number): void {
+  g.fillStyle(PAL.track, 1).fillRoundedRect(3, 11, 38, 7, 3.5);
+  g.fillStyle(PAL.wheel, 1);
+  for (let i = 0; i < 5; i++) g.fillCircle(8 + i * 7, 14.5, 2.4);
+  const body = [{ x: 1, y: 11 }, { x: 4, y: 6 }, { x: 36, y: 6 }, { x: 43, y: 9 }, { x: 42, y: 11 }];
+  g.fillStyle(0x56605a, 1).fillPoints(body, true);
+  g.fillStyle(0x6c7871, 1).fillRect(5, 6, 30, 1.5);
+  // drone rack (art only until drones arrive)
+  g.fillStyle(0x3a413c, 1).fillRect(5, 2, 12, 4);
+  g.fillStyle(0x8a948d, 1).fillRect(6, 3, 4, 1.5).fillRect(11, 3, 4, 1.5);
+  g.lineStyle(1.5, PAL.team[team], 0.95).strokePoints(body, true);
+  g.fillStyle(PAL.team[team], 1).fillTriangle(24, 7, 28, 9, 24, 11);
+}
+
+function turretLongbow(g: G): void {
+  const pts = [{ x: 1, y: 11 }, { x: 2, y: 2 }, { x: 18, y: 1 }, { x: 23, y: 6 }, { x: 23, y: 11 }];
+  g.fillStyle(0x83825a, 1).fillPoints(pts, true);
+  g.fillStyle(0x4b4a30, 1).fillRect(2, 9, 21, 2);
+}
+
+function turretHornet(g: G): void {
+  const pts = [{ x: 1, y: 8 }, { x: 3, y: 3 }, { x: 12, y: 2 }, { x: 16, y: 5 }, { x: 16, y: 8 }];
+  g.fillStyle(0x6c7871, 1).fillPoints(pts, true);
+  // sensor mast
+  g.fillStyle(0x2c312e, 1).fillRect(4, 0, 1.5, 3);
+  g.fillStyle(0xc9d3a0, 1).fillCircle(4.7, 0.8, 1);
+}
+
 function turretBulwark(g: G): void {
   const pts = [{ x: 1, y: 10 }, { x: 3, y: 2 }, { x: 15, y: 1 }, { x: 21, y: 5 }, { x: 21, y: 10 }];
   g.fillStyle(PAL.oliveLight, 1).fillPoints(pts, true);
@@ -88,9 +129,34 @@ export function makeTextures(scene: Phaser.Scene): void {
   for (const team of [0, 1]) {
     gen(`hull_bulwark_${team}`, 48, 20, () => hullBulwark(g, team));
     gen(`hull_jackal_${team}`, 44, 18, () => hullJackal(g, team));
+    gen(`hull_longbow_${team}`, 48, 20, () => hullLongbow(g, team));
+    gen(`hull_hornet_${team}`, 44, 18, () => hullHornet(g, team));
   }
   gen('turret_bulwark', 22, 11, () => turretBulwark(g));
   gen('turret_jackal', 18, 9, () => turretJackal(g));
+  gen('turret_longbow', 24, 12, () => turretLongbow(g));
+  gen('turret_hornet', 17, 9, () => turretHornet(g));
+  gen('barrel_long', 38, 5, () => {
+    g.fillStyle(PAL.gunmetal, 1).fillRect(0, 1, 34, 3);
+    g.fillStyle(0x2a2d2f, 1).fillRect(31, 0, 7, 5);
+    g.fillStyle(0x2a2d2f, 1).fillRect(10, 0.5, 4, 4);
+  });
+  // force-field bubble: soft rim + hex lattice
+  gen('bubble', 96, 96, () => {
+    for (let r = 46; r > 30; r -= 4) g.fillStyle(0xffffff, 0.035).fillCircle(48, 48, r);
+    g.lineStyle(2, 0xffffff, 0.75).strokeCircle(48, 48, 46);
+    g.lineStyle(1, 0xffffff, 0.22);
+    for (let y = 8; y < 92; y += 10) {
+      for (let x = 8 + ((y / 10) % 2) * 6; x < 92; x += 12) {
+        const dx = x - 48;
+        const dy = y - 48;
+        if (dx * dx + dy * dy > 40 * 40) continue;
+        const pts = [];
+        for (let k = 0; k < 6; k++) pts.push({ x: x + 4 * Math.cos((k * Math.PI) / 3), y: y + 4 * Math.sin((k * Math.PI) / 3) });
+        g.strokePoints(pts, true);
+      }
+    }
+  });
   gen('barrel', 27, 4, () => {
     g.fillStyle(PAL.gunmetal, 1).fillRect(0, 1, 24, 2);
     g.fillStyle(0x2a2d2f, 1).fillRect(22, 0, 5, 4);

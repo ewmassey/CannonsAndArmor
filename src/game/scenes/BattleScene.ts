@@ -6,7 +6,11 @@ import {
   ROWS,
   SimEvent,
   Terrain,
+  SHIELDS,
+  SHIELD_RADIUS,
+  ShieldId,
   planDrive,
+  planShield,
   planShot,
   TANK_CLASSES,
   TANK_H,
@@ -26,6 +30,10 @@ interface TankView {
   turret: Phaser.GameObjects.Image;
   barrel: Phaser.GameObjects.Image;
   chute: Phaser.GameObjects.Image;
+  bubble: Phaser.GameObjects.Image;
+  hint: Phaser.GameObjects.Text;
+  /** Displayed force field (lags the sim during playback). */
+  shield: { kind: ShieldId; hp: number } | null;
   smoke?: Phaser.GameObjects.Particles.ParticleEmitter;
   /** Displayed HP (lags the sim during playback). */
   hp: number;
@@ -34,6 +42,9 @@ interface TankView {
 
 /** Shell playback speed relative to real time. */
 const PLAYBACK = 1.35;
+
+const SHIELD_TINT: Record<ShieldId, number> = { shieldLight: 0x9fd3ff, shieldHeavy: 0xffc46b, deflector: 0x6ff0d0 };
+const FACE_LABEL = { front: 'FRONT', side: 'SIDE', rear: 'REAR', top: 'ROOF' } as const;
 
 export class BattleScene extends Phaser.Scene {
   session!: Session;
@@ -213,6 +224,52 @@ export class BattleScene extends Phaser.Scene {
       case 'roundStart':
         this.roundOver = false;
         this.buildRound();
+        if (this.session.state.phase === 'shopping') {
+          this.session.busy = true;
+          await this.wait(250);
+          await new Promise<void>((resolve) => this.scene.launch('Shop', { onClose: resolve }));
+        }
+        break;
+      case 'credits':
+        if (ev.reason !== 'turn') {
+          const v = this.views[ev.player];
+          if (v) this.floatText(v.root.x, v.root.y - 92, `+₵${ev.amount}`, PAL.amber, 0.8);
+        }
+        break;
+      case 'shieldUp': {
+        const v = this.views[ev.tank];
+        v.shield = { kind: ev.kind, hp: ev.hp };
+        sfx.chute();
+        v.bubble.setVisible(true).setTint(SHIELD_TINT[ev.kind]).setScale(0.1);
+        await this.tween({ targets: v.bubble, scale: (SHIELD_RADIUS * 2) / 96, duration: 320, ease: 'Back.easeOut' });
+        this.floatText(v.root.x, v.root.y - 80, SHIELDS[ev.kind].name.toUpperCase(), '#bfe6ff', 0.9);
+        break;
+      }
+      case 'shield': {
+        const v = this.views[ev.tank];
+        if (ev.broke) {
+          v.shield = null;
+          this.sparkFx.explode(30, v.root.x, v.root.y - 12);
+          this.tweens.add({ targets: v.bubble, alpha: 0, scale: v.bubble.scale * 1.4, duration: 300, onComplete: () => v.bubble.setVisible(false).setAlpha(1) });
+          this.floatText(v.root.x, v.root.y - 70, 'SHIELD DOWN', '#bfe6ff');
+        } else if (v.shield) {
+          v.shield.hp = ev.hp;
+          this.tweens.add({ targets: v.bubble, scale: v.bubble.scale * 1.12, duration: 90, yoyo: true });
+        }
+        if (ev.absorbed > 0) this.floatText(v.root.x + 30, v.root.y - 56, `ABSORBED ${ev.absorbed}`, '#bfe6ff', 0.85);
+        break;
+      }
+      case 'refuel': {
+        const v = this.views[ev.tank];
+        this.floatText(v.root.x, v.root.y - 70, '+50 FUEL', PAL.amber, 0.9);
+        break;
+      }
+      case 'cluster':
+        await this.playCluster(ev.tank, ev.paths);
+        break;
+      case 'mound':
+        this.playMound(ev);
+        await this.wait(350);
         break;
       case 'turnStart': {
         await this.wait(350);
@@ -244,7 +301,9 @@ export class BattleScene extends Phaser.Scene {
       case 'damage': {
         const v = this.views[ev.tank];
         v.hp = ev.hp;
-        this.floatText(v.root.x, v.root.y - 50, `-${ev.amount}`, ev.source === 'fall' ? '#d9c27a' : '#ff8a6a');
+        let label = `-${ev.amount}`;
+        if (ev.face && ev.mult !== undefined) label = `${FACE_LABEL[ev.face]} HIT ×${ev.mult.toFixed(1)}  -${ev.amount}`;
+        this.floatText(v.root.x, v.root.y - 50, label, ev.source === 'fall' ? '#d9c27a' : '#ff8a6a', ev.face ? 1.1 : 1);
         this.events.emit('hp');
         break;
       }
@@ -269,6 +328,7 @@ export class BattleScene extends Phaser.Scene {
     const s = this.session.state;
     for (const v of this.views) {
       v.smoke?.destroy();
+      v.hint.destroy();
       v.root.destroy();
     }
     this.views = [];
@@ -280,12 +340,22 @@ export class BattleScene extends Phaser.Scene {
       const root = this.add.container(t.x, t.y).setDepth(10);
       const hull = this.add.image(0, 0, `hull_${t.cls}_${t.id}`).setOrigin(0.5, 1);
       const turret = this.add.image(-1, -TANK_H + 6, `turret_${t.cls}`).setOrigin(0.5, 1);
-      const barrel = this.add.image(0, -TANK_H + 1, 'barrel').setOrigin(0, 0.5);
+      const barrel = this.add.image(0, -TANK_H + 1, t.cls === 'longbow' ? 'barrel_long' : 'barrel').setOrigin(0, 0.5);
       const chute = this.add.image(0, -TANK_H - 30, 'chute').setOrigin(0.5, 1).setVisible(false);
-      root.add([barrel, turret, hull, chute]);
+      const bubble = this.add
+        .image(0, -12, 'bubble')
+        .setScale((SHIELD_RADIUS * 2) / 96)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setVisible(false);
+      root.add([barrel, turret, hull, chute, bubble]);
       hull.setFlipX(t.facing === -1);
       turret.setFlipX(t.facing === -1);
-      this.views.push({ root, hull, turret, barrel, chute, hp: t.hp, wreck: false });
+      const hint = this.add
+        .text(t.x, t.y - 70, '', { fontFamily: FONT_MONO, fontSize: '14px', color: '#ffe08a', stroke: '#0d0f0b', strokeThickness: 4 })
+        .setOrigin(0.5, 1)
+        .setDepth(31)
+        .setVisible(false);
+      this.views.push({ root, hull, turret, barrel, chute, bubble, hint, shield: null, hp: t.hp, wreck: false });
       this.updateTilt(t.id);
     }
     this.cameras.main.centerOn(this.session.current.x, this.session.current.y - 120);
@@ -326,6 +396,7 @@ export class BattleScene extends Phaser.Scene {
     cam.startFollow(shell, false, 0.12, 0.12);
     const frames = path.length / 2;
     const durMs = ((frames - 1) / FPS) * 1000 / PLAYBACK;
+    const marks = [...ev.marks];
     await new Promise<void>((resolve) => {
       const start = this.time.now;
       let lastTrail = 0;
@@ -349,6 +420,19 @@ export class BattleScene extends Phaser.Scene {
         for (let q = from; q <= i; q += 2) tg.lineTo(path[q * 2], path[q * 2 + 1]);
         tg.lineTo(x, y);
         tg.strokePath();
+        while (marks.length && marks[0].frame <= i) {
+          const mk = marks.shift()!;
+          if (mk.kind === 'ricochet') {
+            sfx.ricochet();
+            this.sparkFx.explode(18, mk.x, mk.y);
+            this.floatText(mk.x, mk.y - 30, 'RICOCHET', '#ffe08a', 1.1);
+          } else {
+            sfx.chute();
+            const bv = this.views[mk.tankId];
+            if (bv) this.tweens.add({ targets: bv.bubble, alpha: 0.3, duration: 80, yoyo: true, repeat: 2 });
+            this.floatText(mk.x, mk.y - 30, 'DEFLECTED', '#6ff0d0', 1.1);
+          }
+        }
         if (this.time.now - lastTrail > 20) {
           this.trailFx.emitParticleAt(x, y, 1);
           lastTrail = this.time.now;
@@ -396,6 +480,63 @@ export class BattleScene extends Phaser.Scene {
     this.cameras.main.shake(260, Math.min(0.02, 0.004 + size / 6000));
     if (ev.ammo === 'he') this.cameras.main.flash(120, 255, 210, 140, true);
     if (typeof navigator.vibrate === 'function') navigator.vibrate(size > 40 ? 60 : 30);
+  }
+
+  /** Five bomblets falling at once; the camera follows their centre. */
+  private async playCluster(tank: number, paths: number[][]): Promise<void> {
+    const cam = this.cameras.main;
+    const px = DPR / cam.zoom;
+    const color = PAL.team[tank];
+    sfx.chute();
+    const shells = paths.map((p) => this.add.image(p[0], p[1], 'shell').setDepth(22).setScale(Math.max(0.8, (7 * px) / 7)));
+    const focus = this.add.zone(paths[0][0], paths[0][1], 1, 1);
+    this.following = true;
+    cam.startFollow(focus, false, 0.15, 0.15);
+    const maxFrames = Math.max(...paths.map((p) => p.length / 2));
+    const durMs = (((maxFrames - 1) / FPS) * 1000) / PLAYBACK;
+    await new Promise<void>((resolve) => {
+      const start = this.time.now;
+      const tick = () => {
+        const f = Math.min(maxFrames - 1, ((this.time.now - start) / durMs) * (maxFrames - 1));
+        const tg = this.tracer;
+        tg.clear();
+        let cx = 0;
+        let cy = 0;
+        paths.forEach((p, k) => {
+          const n = p.length / 2;
+          const i = Math.min(n - 1, Math.floor(f));
+          const x = p[i * 2];
+          const y = p[i * 2 + 1];
+          shells[k].setPosition(x, y).setVisible(f < n - 1 || i < n - 1);
+          cx += x;
+          cy += y;
+          tg.lineStyle(2 * px, color, 0.7).beginPath().moveTo(p[0], p[1]);
+          for (let q = 0; q <= i; q += 2) tg.lineTo(p[q * 2], p[q * 2 + 1]);
+          tg.strokePath();
+        });
+        focus.setPosition(cx / paths.length, cy / paths.length);
+        if (f >= maxFrames - 1) {
+          this.events.off('update', tick);
+          resolve();
+        }
+      };
+      this.events.on('update', tick);
+    });
+    cam.stopFollow();
+    this.following = false;
+    focus.destroy();
+    for (const sh of shells) sh.destroy();
+    this.tracer.clear();
+  }
+
+  private playMound(ev: Extract<SimEvent, { e: 'mound' }>): void {
+    const s = this.session.state;
+    this.terrainR.drawRect(s.terrain, ev.rect);
+    sfx.thud();
+    this.dustFx.explode(40, ev.x, ev.y);
+    this.smokeFx.explode(8, ev.x, ev.y);
+    this.cameras.main.shake(200, 0.004);
+    this.floatText(ev.x, ev.y - ev.radius - 20, 'EARTHWORKS', '#d9c27a', 0.9);
   }
 
   private async playCollapse(rect: { c0: number; r0: number; c1: number; r1: number }): Promise<void> {
@@ -463,9 +604,9 @@ export class BattleScene extends Phaser.Scene {
     await this.wait(900);
   }
 
-  private floatText(x: number, y: number, s: string, color: string): void {
+  private floatText(x: number, y: number, s: string, color: string, scale = 1): void {
     const t = this.add
-      .text(x, y, s, { fontFamily: FONT_MONO, fontSize: `${Math.round((24 / this.cameras.main.zoom) * DPR)}px`, color, stroke: '#111', strokeThickness: 5 })
+      .text(x, y, s, { fontFamily: FONT_MONO, fontSize: `${Math.round(((24 * scale) / this.cameras.main.zoom) * DPR)}px`, color, stroke: '#111', strokeThickness: 5 })
       .setOrigin(0.5)
       .setDepth(40);
     this.tweens.add({ targets: t, y: y - 40, alpha: 0, duration: 1400, ease: 'Sine.easeOut', onComplete: () => t.destroy() });
@@ -490,6 +631,25 @@ export class BattleScene extends Phaser.Scene {
       const isTurn = t.id === s.turn && s.phase === 'aiming';
       const angle = isTurn ? this.session.aim.angle : t.angle;
       this.setBarrel(v, angle);
+      // force-field look follows its remaining strength
+      if (v.shield) {
+        const frac = v.shield.hp / SHIELDS[v.shield.kind].hp;
+        v.bubble.setVisible(true).setAlpha(0.35 + 0.55 * frac * (0.85 + 0.15 * Math.sin(this.time.now / 120 + t.id)));
+      }
+      // aim hint: which armor face points at the player who is aiming
+      const me = s.tanks[s.turn];
+      const showHint = s.phase === 'aiming' && !this.session.busy && !this.session.isAi(s.turn) && t.id !== s.turn && !v.wreck;
+      v.hint.setVisible(showHint);
+      if (showHint) {
+        const cls = TANK_CLASSES[t.cls];
+        const facingMe = t.facing * (me.x - t.x) > 0;
+        const fs = Math.round((15 / this.cameras.main.zoom) * DPR);
+        v.hint
+          .setFontSize(fs)
+          .setPosition(v.root.x, v.root.y - 52)
+          .setText(facingMe ? `FRONT ${cls.armor[0]} · ROOF ${cls.armor[3]}` : `REAR ${cls.armor[2]} · ROOF ${cls.armor[3]}`)
+          .setColor(facingMe ? '#d9dcc8' : '#ffd36a');
+      }
       if (v.wreck) continue;
       // HP bar + name tag above the tank
       const cls = TANK_CLASSES[t.cls];
@@ -531,7 +691,7 @@ export class BattleScene extends Phaser.Scene {
     const v = power * POWER_TO_SPEED;
     const tFlight = Math.max(0.6, (2 * v * Math.abs(Math.sin((angle * Math.PI) / 180))) / 600);
     g.fillStyle(0x0d0f0b, 0.5);
-    const frames = Math.max(6, Math.round(tFlight * 0.15 * FPS));
+    const frames = Math.max(6, Math.round(tFlight * TANK_CLASSES[t.cls].previewFrac * FPS));
     const res = simulateShot(s.terrain, s.tanks, t, angle, power, s.wind, false, frames);
     const p = res.path;
     const step = Math.max(1, Math.floor(frames / 10));
@@ -555,6 +715,12 @@ export class BattleScene extends Phaser.Scene {
     sess.busy = true;
     this.events.emit('aiThinking', me);
     await this.wait(700);
+    const shield = planShield(sess.state, diff);
+    if (shield) {
+      sess.send(shield);
+      await this.queue;
+      sess.busy = true;
+    }
     const drive = planDrive(sess.state, diff);
     if (drive) {
       let moved = 0;
