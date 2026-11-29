@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { SHOP, SHOP_BY_ID, ShopItem, TANK_CLASSES, planShop } from '../../sim';
+import { SHOP, SHOP_BY_ID, ShopItem, TANK_CLASSES, costFor, planShop } from '../../sim';
 import { Session } from '../session';
 import { sfx } from '../sfx';
 import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES } from '../style';
@@ -9,7 +9,7 @@ interface ShopData {
   onClose: () => void;
 }
 
-const CATEGORIES: ShopItem['category'][] = ['Ammo', 'Defense', 'Recon', 'Support'];
+const CATEGORIES: ShopItem['category'][] = ['Ammo', 'Defense', 'Recon', 'Drones', 'Support'];
 
 /** Between-round armory: short names, tap (or hover) a name for details. AI players shop automatically. */
 export class ShopScene extends Phaser.Scene {
@@ -144,7 +144,7 @@ export class ShopScene extends Phaser.Scene {
           w: tw,
           h: 40 * u,
           label: c.toUpperCase(),
-          size: Math.round(17 * u),
+          size: Math.round(14 * u),
           onClick: () => {
             this.tab = c;
             this.requestBuild();
@@ -172,7 +172,8 @@ export class ShopScene extends Phaser.Scene {
       name.on('pointerover', (p: Phaser.Input.Pointer) => !p.wasTouch && tipAt());
       name.on('pointerout', (p: Phaser.Input.Pointer) => !p.wasTouch && this.hideTip());
 
-      text(px + pw - 230 * u, cy, `₵${item.cost}`, 19, PAL.amber, FONT_HEAD).setOrigin(0.5);
+      const cost = costFor(item.id, s.setup.classes[this.human]);
+      text(px + pw - 230 * u, cy, `₵${cost}`, 19, cost < item.cost ? '#9bdc7a' : PAL.amber, FONT_HEAD).setOrigin(0.5);
       const bs = Math.min(46 * u, rowH - 16 * u);
       add(
         new Button(this, px + pw - 160 * u, cy, {
@@ -193,7 +194,7 @@ export class ShopScene extends Phaser.Scene {
           font: FONT_MONO,
           size: Math.round(22 * u),
           onClick: () => this.session.send({ t: 'buy', player: this.human, item: item.id }),
-        }).setEnabled(owned < item.limit && me.credits >= item.cost),
+        }).setEnabled(owned < item.limit && me.credits >= cost),
       );
     });
 

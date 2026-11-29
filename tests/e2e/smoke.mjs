@@ -54,7 +54,7 @@ async function run(name, ctxOpts) {
   await page.evaluate(() => {
     const s = window.__cna.session;
     s.state.players[0].credits = 5000;
-    for (const item of ['shieldLight', 'he', 'scan', 'drone', 'airstrike']) s.send({ t: 'buy', player: 0, item });
+    for (const item of ['shieldLight', 'he', 'scan', 'drone', 'airstrike', 'droneStrike', 'jammer']) s.send({ t: 'buy', player: 0, item });
   });
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${shots}${name}-2-shop.png` });
@@ -111,6 +111,18 @@ async function run(name, ctxOpts) {
   const flew = await page.evaluate(() => window.__cna.session.log.some((c) => c.t === 'drone' && c.inputs.length > 20));
   if (!flew) fail(`${name}: drone flight was not recorded`);
 
+  // Jammer on (J), then the drone picker opens from the DRONES button
+  await page.keyboard.press('KeyJ');
+  await page.waitForTimeout(300);
+  if (!(await page.evaluate(() => window.__cna.session.state.tanks[0].jammerOn))) fail(`${name}: jammer did not switch on`);
+  await page.evaluate(() => {
+    const hud = window.__cna.game.scene.getScene('Hud');
+    hud.pickerOpen = true;
+  });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${shots}${name}-3c-drone-picker.png` });
+  await page.evaluate(() => (window.__cna.game.scene.getScene('Hud').pickerOpen = false));
+
   // Raise the shield
   await page.keyboard.press('KeyQ');
   await page.waitForTimeout(600);
@@ -146,6 +158,7 @@ async function run(name, ctxOpts) {
     const marked = await page.evaluate(() => {
       const b = window.__cna.battle;
       const s = window.__cna.session;
+      s.state.tanks[1].hp = 5000; // survive the strike so the drone step below runs
       b.startTargeting('airstrike');
       b.targeting.x = Math.round(s.state.tanks[1].x);
       b.endTargeting(true);
@@ -157,6 +170,30 @@ async function run(name, ctxOpts) {
     await page.waitForFunction(() => window.__cna.session.state.pending.length === 0 || window.__cna.session.state.phase !== 'aiming', null, { timeout: 60000 });
     await page.waitForTimeout(2600);
     await page.screenshot({ path: `${shots}${name}-5c-strike.png` });
+    await myTurn();
+  }
+  // Third turn: steer a strike drone into the enemy.
+  if ((await state()).phase !== 'aiming') fail(`${name}: round ended before the strike-drone step`);
+  {
+    await page.evaluate(() => {
+      const b = window.__cna.battle;
+      const s = window.__cna.session;
+      b.startDroneMode('strike');
+      const steer = () => {
+        if (!b.droneMode) return;
+        const d = b.droneMode.d;
+        const t = s.state.tanks[1];
+        const near = Math.abs(t.x - d.x) < 140;
+        b.droneSteer = near ? { x: t.x, y: t.y - 10 } : { x: d.x + (t.x > d.x ? 200 : -200), y: Math.min(t.y - 160, d.y) };
+        requestAnimationFrame(steer);
+      };
+      steer();
+    });
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${shots}${name}-5d-strike-drone.png` });
+    await page.waitForFunction(() => !window.__cna.battle.droneMode, null, { timeout: 60000 });
+    const launched = await page.evaluate(() => window.__cna.session.log.some((c) => c.t === 'drone' && c.kind === 'strike'));
+    if (!launched) fail(`${name}: strike drone was not launched`);
     await myTurn();
   }
   const after = await state();
@@ -209,7 +246,7 @@ async function run(name, ctxOpts) {
 
   await browser.close();
   if (errors.length) fail(`${name}: console errors:\n${errors.join('\n')}`);
-  console.log(`✓ ${name}: shop → scan → drone → shield → aim → drive → fire → AI → air strike → round 2 shop`);
+  console.log(`✓ ${name}: shop → scan → drone → jammer → shield → fire → AI → air strike → strike drone → round 2 shop`);
 }
 
 let code = 0;

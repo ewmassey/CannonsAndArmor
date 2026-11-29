@@ -21,11 +21,13 @@ On iPhone/iPad, tap **Share → Add to Home Screen** to play full-screen like an
 - Raise a bought **shield** with the SHIELD button (Q).
 - **Fog of war:** enemies outside your sight ring are hidden. You'll see where you **last saw** them. Firing gives your position away until the enemy's next turn.
 - **Recon:** a **Satellite Scan** (F) shows the whole map, a **Recon Drone** (G) lets you steer a camera for 6 s, and **Radar** shows a rough blip every turn.
+- **Drones** (DRONES button): Recon (free), **Kamikaze** strike drone (steer it into the enemy's roof), **Bomber** (tap DROP over the enemy), **Loiter** (fly to a spot and PARK; it ambushes enemies that drive near). Attack drones end your turn.
+- **Counter-drone:** an **EW Jammer** scrambles enemy drones near you (but gives away your position while on), a **CIWS** turret can shoot them down, and **Flak** shells destroy parked loitering drones.
 - **Fire support:** an **Air Strike** (6 bombs) or **Rod from God** (one exact, devastating hit). Mark the target on the map; it lands at the start of your next turn (not on your first turn). The enemy sees the marker too.
 - Tap the screen during an animation to speed it up.
 - Watch the **wind**. Ground with nothing under it collapses. If you fall, your **parachute** saves you once per round.
 - A faint dotted line shows each tank's last shot, to help you adjust.
-- **Keyboard:** ←/→ drive · ↑/↓ angle · W/S power · 1–5 ammo · Q shield · E fuel · F scan · G drone · Space fire · +/− zoom · C recenter · Esc pause.
+- **Keyboard:** ←/→ drive · ↑/↓ angle · W/S power · 1–5 ammo · Q shield · E fuel · F scan · G recon drone · H strike drone · J jammer · B drop bomb · Space fire · +/− zoom · C recenter · Esc pause.
 
 ## Develop
 ```bash
