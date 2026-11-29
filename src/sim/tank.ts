@@ -1,6 +1,7 @@
 import {
   AMMO_ORDER,
   AmmoId,
+  DroneItem,
   ShieldId,
   StrikeKind,
   DOWNHILL_MULT,
@@ -38,7 +39,11 @@ export interface Tank {
   chuteExtra: number;
   autoChute: boolean;
   /** Owned gear (not yet used). */
-  items: Record<ShieldId | 'fuel' | 'scan' | 'drone' | StrikeKind, number>;
+  items: Record<ShieldId | 'fuel' | 'scan' | StrikeKind | DroneItem | 'jammer', number>;
+  /** EW jammer switched on (scrambles enemy drones, reveals you). */
+  jammerOn: boolean;
+  /** CIWS anti-drone turret fitted for this round. */
+  ciws: boolean;
   /** Radar is fitted for this round. */
   radar: boolean;
   /** Turns this tank has started this round (fire support is locked on the first). */
@@ -98,7 +103,22 @@ export function createTank(id: number, cls: TankClassId, x: number, y: number): 
     parachutes: 1,
     chuteExtra: 0,
     autoChute: true,
-    items: { shieldLight: 0, shieldHeavy: 0, deflector: 0, fuel: 0, scan: 0, drone: 0, airstrike: 0, rod: 0 },
+    items: {
+      shieldLight: 0,
+      shieldHeavy: 0,
+      deflector: 0,
+      fuel: 0,
+      scan: 0,
+      drone: 0,
+      droneStrike: 0,
+      droneBomber: 0,
+      droneLoiter: 0,
+      jammer: 0,
+      airstrike: 0,
+      rod: 0,
+    },
+    jammerOn: false,
+    ciws: false,
     radar: false,
     turnsThisRound: 0,
     usedScanThisTurn: false,

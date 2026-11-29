@@ -56,6 +56,12 @@ export interface TankClass {
   topBonus: number;
   /** Fraction of the arc shown in the aim preview (Hornet's sensor suite). */
   previewFrac: number;
+  /** Price multiplier on drones in the shop (Hornet: 0.7). */
+  droneCostMult: number;
+  /** Multiplier on drone control range (Hornet: 1.5). */
+  droneRangeMult: number;
+  /** Built-in always-on jammer radius (Hornet: 200), 0 = none. */
+  jammer: number;
   perk: string;
 }
 
@@ -63,28 +69,28 @@ export const TANK_CLASSES: Record<TankClassId, TankClass> = {
   bulwark: {
     id: 'bulwark', name: 'Bulwark', role: 'Heavy', hp: 120, armor: [60, 40, 25, 20], fuel: 40,
     elevMin: 0, elevMax: 70, maxPower: 100, sight: 400, slopeFuelMult: 1,
-    gunMult: 1, topBonus: 1, previewFrac: 0.15, perk: 'Thick front armor. Slow, thirsty.',
+    gunMult: 1, topBonus: 1, previewFrac: 0.15, droneCostMult: 1, droneRangeMult: 1, jammer: 0, perk: 'Thick front armor. Slow, thirsty.',
   },
   jackal: {
     id: 'jackal', name: 'Jackal', role: 'Scout', hp: 70, armor: [30, 20, 15, 10], fuel: 120,
     elevMin: 0, elevMax: 80, maxPower: 95, sight: 650, slopeFuelMult: 0.5,
-    gunMult: 1, topBonus: 1, previewFrac: 0.15, perk: 'Fast. Half fuel on slopes.',
+    gunMult: 1, topBonus: 1, previewFrac: 0.15, droneCostMult: 1, droneRangeMult: 1, jammer: 0, perk: 'Fast. Half fuel on slopes.',
   },
   longbow: {
     id: 'longbow', name: 'Longbow', role: 'Howitzer', hp: 85, armor: [35, 25, 20, 15], fuel: 50,
     elevMin: 20, elevMax: 88, maxPower: 110, sight: 400, slopeFuelMult: 1,
-    gunMult: 1, topBonus: 1.2, previewFrac: 0.15, perk: '+20% on roof hits. Cannot fire flat.',
+    gunMult: 1, topBonus: 1.2, previewFrac: 0.15, droneCostMult: 1, droneRangeMult: 1, jammer: 0, perk: '+20% on roof hits. Cannot fire flat.',
   },
   hornet: {
     id: 'hornet', name: 'Hornet', role: 'Sensors / EW', hp: 80, armor: [30, 25, 20, 15], fuel: 80,
     elevMin: 0, elevMax: 75, maxPower: 90, sight: 450, slopeFuelMult: 1,
-    gunMult: 0.75, topBonus: 1, previewFrac: 0.3, perk: 'Sensor suite: longer aim preview. Gun -25%.',
+    gunMult: 0.75, topBonus: 1, previewFrac: 0.3, droneCostMult: 0.7, droneRangeMult: 1.5, jammer: 200, perk: 'Drone operator: drones -30%, +50% range, built-in jammer. Gun -25%.',
   },
 };
 
 export const CLASS_ORDER: TankClassId[] = ['bulwark', 'jackal', 'longbow', 'hornet'];
 
-export type AmmoId = 'standard' | 'he' | 'ap' | 'cluster' | 'earthmover';
+export type AmmoId = 'standard' | 'he' | 'ap' | 'cluster' | 'earthmover' | 'flak';
 
 export interface Ammo {
   id: AmmoId;
@@ -108,6 +114,7 @@ export const AMMO: Record<AmmoId, Ammo> = {
   he: { id: 'he', name: 'High-Explosive', short: 'HE', kind: 'shell', damage: 20, penetration: 15, splash: 40, radius: 65, crater: 55 },
   ap: { id: 'ap', name: 'Armor-Piercing', short: 'AP', kind: 'shell', damage: 55, penetration: 90, splash: 5, radius: 10, crater: 10, ricochetSin: 0.208 },
   cluster: { id: 'cluster', name: 'Cluster', short: 'CLUSTER', kind: 'cluster', damage: 0, penetration: 0, splash: 0, radius: 0, crater: 0 },
+  flak: { id: 'flak', name: 'Flak', short: 'FLAK', kind: 'shell', damage: 10, penetration: 10, splash: 10, radius: 30, crater: 10 },
   earthmover: { id: 'earthmover', name: 'Earthmover', short: 'EARTH', kind: 'dirt', damage: 0, penetration: 0, splash: 0, radius: 55, crater: 0 },
 };
 
@@ -116,7 +123,7 @@ export const BOMBLET: Ammo = { id: 'cluster', name: 'Bomblet', short: 'CLU', kin
 export const CLUSTER_COUNT = 5;
 export const CLUSTER_SPREAD = 55; // horizontal speed added per bomblet step
 
-export const AMMO_ORDER: AmmoId[] = ['standard', 'he', 'ap', 'cluster', 'earthmover'];
+export const AMMO_ORDER: AmmoId[] = ['standard', 'he', 'ap', 'cluster', 'earthmover', 'flak'];
 
 // --- Defense ----------------------------------------------------------------------------
 
@@ -144,13 +151,14 @@ export const DEFLECT_DEG = 25;
 // --- Shop & economy ------------------------------------------------------------------------
 
 export type StrikeKind = 'airstrike' | 'rod';
-export type ItemId = Exclude<AmmoId, 'standard'> | ShieldId | 'parachute' | 'fuel' | 'scan' | 'drone' | 'radar' | StrikeKind;
+export type DroneItem = 'drone' | 'droneStrike' | 'droneBomber' | 'droneLoiter';
+export type ItemId = Exclude<AmmoId, 'standard'> | ShieldId | 'parachute' | 'fuel' | 'scan' | 'radar' | StrikeKind | DroneItem | 'jammer' | 'ciws';
 
 export interface ShopItem {
   id: ItemId;
   name: string;
   short: string;
-  category: 'Ammo' | 'Defense' | 'Recon' | 'Support';
+  category: 'Ammo' | 'Defense' | 'Recon' | 'Drones' | 'Support';
   cost: number;
   limit: number;
   desc: string;
@@ -161,11 +169,17 @@ export const SHOP: ShopItem[] = [
   { id: 'ap', name: 'Armor-Piercing', short: 'AP', category: 'Ammo', cost: 200, limit: 3, desc: 'Tiny blast, massive damage on a DIRECT hit. Rarely bounces off.' },
   { id: 'cluster', name: 'Cluster', short: 'CLUSTER', category: 'Ammo', cost: 350, limit: 3, desc: 'Splits into 5 bomblets at the top of its arc. Great vs shields.' },
   { id: 'earthmover', name: 'Earthmover', short: 'EARTH', category: 'Ammo', cost: 150, limit: 3, desc: 'Builds a mound of dirt where it lands: instant cover, or box an enemy in.' },
+  { id: 'flak', name: 'Flak', short: 'FLAK', category: 'Ammo', cost: 120, limit: 3, desc: 'Anti-drone shell: destroys any loitering drone it passes near. Weak against tanks.' },
   { id: 'shieldLight', name: 'Light shield', short: 'LIGHT', category: 'Defense', cost: 150, limit: 3, desc: 'Force field that absorbs 25 damage.' },
   { id: 'shieldHeavy', name: 'Heavy shield', short: 'HEAVY', category: 'Defense', cost: 350, limit: 3, desc: 'Absorbs 60 damage. Weak to Cluster bomblets (+50%).' },
   { id: 'deflector', name: 'Deflector', short: 'DEFLECT', category: 'Defense', cost: 500, limit: 3, desc: '40% chance to bend incoming shells away. Absorbs 30 damage.' },
+  { id: 'jammer', name: 'EW Jammer', short: 'JAMMER', category: 'Defense', cost: 250, limit: 1, desc: 'Switch on to scramble enemy drones within 350. While on, it gives away your position.' },
+  { id: 'ciws', name: 'CIWS Turret', short: 'CIWS', category: 'Defense', cost: 400, limit: 1, desc: 'For this round: 35% chance to shoot down each enemy drone that comes within 200.' },
   { id: 'scan', name: 'Satellite Scan', short: 'SCAN', category: 'Recon', cost: 450, limit: 2, desc: 'Reveals every enemy on the whole map, this turn and your next. Free action.' },
-  { id: 'drone', name: 'Recon Drone', short: 'DRONE', category: 'Recon', cost: 150, limit: 3, desc: 'Fly it for 6 seconds. Reveals enemies near its path until your next turn. Free action.' },
+  { id: 'drone', name: 'Recon Drone', short: 'RECON', category: 'Drones', cost: 150, limit: 3, desc: 'Fly it for 6 seconds. Reveals enemies near its path until your next turn. Free action.' },
+  { id: 'droneStrike', name: 'Strike Drone', short: 'KAMIKAZE', category: 'Drones', cost: 300, limit: 3, desc: 'Steer it into a target: always hits the roof (45 dmg). Slow, so it can be jammed or shot down. Ends your turn.' },
+  { id: 'droneBomber', name: 'Bomber Drone', short: 'BOMBER', category: 'Drones', cost: 400, limit: 3, desc: 'Fly over the enemy and tap DROP for up to 2 bombs. Ends your turn.' },
+  { id: 'droneLoiter', name: 'Loitering Drone', short: 'LOITER', category: 'Drones', cost: 450, limit: 3, desc: 'Fly it to a spot and PARK it. For 3 turns it dives on the first enemy that drives near it. Ends your turn.' },
   { id: 'radar', name: 'Radar', short: 'RADAR', category: 'Recon', cost: 200, limit: 1, desc: 'For this round: a rough blip of where the enemy is, every turn.' },
   { id: 'airstrike', name: 'Air Strike', short: 'STRIKE', category: 'Support', cost: 900, limit: 1, desc: 'Mark a target; next turn a jet scatters 6 bombs on it. Not on your first turn.' },
   { id: 'rod', name: 'Rod from God', short: 'ROD', category: 'Support', cost: 1200, limit: 1, desc: 'Orbital tungsten rod: exact, devastating, tiny blast. Lands next turn. Not on your first turn.' },
@@ -211,3 +225,48 @@ export const STRIKE_OFFSETS = [-84, -50, -17, 17, 50, 84];
 export const ROD: Ammo = { id: 'ap', name: 'Rod', short: 'ROD', kind: 'shell', damage: 120, penetration: 150, splash: 20, radius: 22, crater: 26 };
 export const ROD_SHAFT = 80;
 export const STRIKE_SHIELD_MULT = 2;
+
+// --- Drone warfare ----------------------------------------------------------------------------
+
+export type DroneKind = 'recon' | 'strike' | 'bomber' | 'loiter';
+
+export interface DroneDef {
+  kind: DroneKind;
+  item: DroneItem;
+  name: string;
+  speed: number;
+  frames: number;
+  /** Control range from the operator before the signal is lost. */
+  range: number;
+  /** Ends your turn when used (attack drones); recon is a free action. */
+  major: boolean;
+}
+
+export const DRONES: Record<DroneKind, DroneDef> = {
+  recon: { kind: 'recon', item: 'drone', name: 'Recon Drone', speed: 220, frames: 360, range: 1500, major: false },
+  strike: { kind: 'strike', item: 'droneStrike', name: 'Strike Drone', speed: 260, frames: 600, range: 2700, major: true },
+  bomber: { kind: 'bomber', item: 'droneBomber', name: 'Bomber Drone', speed: 270, frames: 600, range: 2700, major: true },
+  loiter: { kind: 'loiter', item: 'droneLoiter', name: 'Loitering Drone', speed: 260, frames: 540, range: 2400, major: true },
+};
+export const DRONE_KINDS: DroneKind[] = ['recon', 'strike', 'bomber', 'loiter'];
+export const DRONE_BY_ITEM = Object.fromEntries(DRONE_KINDS.map((k) => [DRONES[k].item, k])) as Record<DroneItem, DroneKind>;
+
+/** Strike-drone warhead: always a roof hit. */
+export const DRONE_WARHEAD: Ammo = { id: 'ap', name: 'Warhead', short: 'WARHEAD', kind: 'shell', damage: 45, penetration: 70, splash: 20, radius: 30, crater: 26 };
+export const DRONE_BOMB: Ammo = { id: 'he', name: 'Drone bomb', short: 'BOMB', kind: 'shell', damage: 30, penetration: 40, splash: 30, radius: 40, crater: 32 };
+export const LOITER_WARHEAD: Ammo = { id: 'ap', name: 'Loiter warhead', short: 'LOITER', kind: 'shell', damage: 40, penetration: 70, splash: 20, radius: 30, crater: 26 };
+export const BOMBER_BOMBS = 2;
+export const LOITER_TRIGGER = 120;
+export const LOITER_TURNS = 3;
+export const LOITER_CAP = 2;
+export const JAMMER_RADIUS = 350;
+export const JAM_CRASH_CHANCE = 0.5;
+export const CIWS_RADIUS = 200;
+export const CIWS_CHANCE = 0.35;
+export const FLAK_RADIUS = 90;
+
+/** Shop price for a given tank class (Hornet pays less for drones). */
+export function costFor(item: ItemId, cls: TankClassId): number {
+  const base = SHOP_BY_ID[item].cost;
+  return item in DRONE_BY_ITEM ? Math.round(base * TANK_CLASSES[cls].droneCostMult) : base;
+}

@@ -1,4 +1,5 @@
-import { AMMO, AmmoId, DRONE_FRAMES, ItemId, SHIELD_ORDER, SHOP_BY_ID, TANK_CLASSES, WORLD_W } from './config';
+import { AMMO, AmmoId, DRONES, DRONE_FRAMES, GRAVITY, ItemId, SHIELD_ORDER, SHOP_BY_ID, TANK_CLASSES, WORLD_W, costFor } from './config';
+import { inSight } from './fog';
 import { DroneState, droneStep, isVisible, startDrone } from './fog';
 import { surfaceY } from './terrain';
 import { directHit, distToTank, hitGeometry } from './damage';
@@ -146,6 +147,15 @@ export function believedTarget(s: MatchState, me: Tank): { tank: Tank; certainty
 /** Choose the shot (with skill-based error) for the current player's tank. */
 export function planShot(s: MatchState, difficulty: Difficulty): Command {
   const me = s.tanks[s.turn];
+  // Flak at an enemy loitering drone we can see, if it's within reach.
+  if (me.ammo.flak > 0 && difficulty !== 'recruit') {
+    const threat = s.loiterers.find((l) => l.owner !== me.id && inSight(s, me.id, l.x, l.y));
+    if (threat) {
+      const ghost: Tank = { ...me, id: 1 - me.id, x: threat.x, y: threat.y + 20, shield: null, ammo: { ...me.ammo }, items: { ...me.items } };
+      const shot = findShot(s, me, ghost);
+      if (shot.miss < 60) return { t: 'fire', ammo: 'flak', angle: shot.angle, power: shot.power };
+    }
+  }
   const belief = believedTarget(s, me);
   const target = belief.tank;
   const skill = SKILL[difficulty];
@@ -189,10 +199,12 @@ export function planShop(s: MatchState, player: number, difficulty: Difficulty):
   let credits = p.credits;
   const inv = { ...p.inventory };
   const cmds: Command[] = [];
+  const myCls = s.setup.classes[player];
   const buy = (item: ItemId, upTo: number) => {
-    const def = SHOP_BY_ID[item];
-    while (inv[item] < Math.min(upTo, def.limit) && credits >= def.cost) {
-      credits -= def.cost;
+    const cost = costFor(item, myCls);
+    const limit = SHOP_BY_ID[item].limit;
+    while (inv[item] < Math.min(upTo, limit) && credits >= cost) {
+      credits -= cost;
       inv[item] += 1;
       cmds.push({ t: 'buy', player, item });
     }
@@ -203,6 +215,7 @@ export function planShop(s: MatchState, player: number, difficulty: Difficulty):
   } else if (difficulty === 'regular') {
     buy('drone', 1);
     buy('shieldLight', 1);
+    buy(myCls === 'hornet' ? 'droneBomber' : 'droneStrike', 1);
     buy(heavyEnemy ? 'ap' : 'he', 1);
     buy('he', 2);
     buy('parachute', 1);
@@ -211,6 +224,10 @@ export function planShop(s: MatchState, player: number, difficulty: Difficulty):
     else if (credits >= 1150) buy('airstrike', 1);
     buy('radar', 1);
     buy('drone', 1);
+    buy('jammer', 1);
+    buy('droneStrike', myCls === 'hornet' ? 2 : 1);
+    if (myCls === 'hornet') buy('droneBomber', 1);
+    if (credits >= 1000) buy('ciws', 1);
     if (credits >= 900) buy('deflector', 1);
     buy('shieldHeavy', 1);
     buy(heavyEnemy ? 'ap' : 'he', 2);
@@ -253,12 +270,13 @@ export function planRecon(s: MatchState, difficulty: Difficulty): Command | null
   if (me.items.drone > 0 && !me.usedDroneThisTurn) {
     const dir = belief.tank.x >= me.x ? 1 : -1;
     const d = startDrone(me);
+    const rngCopy = new Rng(s.rng.state);
     const inputs: number[] = [];
     let after = -1;
     while (!d.ended && d.frame < DRONE_FRAMES) {
       const [ix, iy] = droneInput(s, d, dir);
       inputs.push(ix, iy);
-      droneStep(s, me, d, ix, iy);
+      droneStep(s, me, d, ix, iy, rngCopy);
       if (d.revealed.length && after < 0) after = d.frame;
       if (after >= 0 && d.frame - after > 15) break;
     }
@@ -282,4 +300,74 @@ export function planStrike(s: MatchState, difficulty: Difficulty): Command | nul
   const heavy = TANK_CLASSES[t.cls].armor[0] >= 40;
   const kind = hasRod && (belief.certainty === 'visible' || heavy || !hasAir) ? 'rod' : 'airstrike';
   return { t: 'callStrike', kind, x: Math.round(t.x) };
+}
+
+/** Generate steering inputs (and bomb drops) for an AI attack drone, using the real drone model. */
+function steerAttack(s: MatchState, me: Tank, kind: 'strike' | 'bomber', tx: number, ty: number): { inputs: number[]; drops: number[] } {
+  const d = startDrone(me, kind);
+  const rngCopy = new Rng(s.rng.state);
+  const inputs: number[] = [];
+  const drops: number[] = [];
+  const speed = DRONES[kind].speed;
+  let turned = false;
+  while (!d.ended && d.frame < DRONES[kind].frames) {
+    const dir = tx >= d.x ? 1 : -1;
+    let ground = Infinity;
+    for (let a = 0; a <= 140; a += 20) ground = Math.min(ground, surfaceY(s.terrain, d.x + dir * a));
+    let ix = dir * 10;
+    let iy: number;
+    const dx = tx - d.x;
+    if (kind === 'strike' && Math.abs(dx) < 140) {
+      // terminal dive onto the roof
+      const dy = ty - d.y;
+      const len = Math.hypot(dx, dy) || 1;
+      ix = Math.round((dx / len) * 10);
+      iy = Math.round((dy / len) * 10);
+    } else {
+      const cruise = Math.min(ground - 90, ty - (kind === 'bomber' ? 170 : 110));
+      iy = Math.max(-10, Math.min(10, Math.round((cruise - d.y) / 6)));
+      if (Math.abs(iy) >= 9) ix = dir * 4;
+      if (turned) ix = -ix;
+    }
+    let drop = false;
+    if (kind === 'bomber' && d.bombs.length < 2 && !turned) {
+      const h = Math.max(1, ty - d.y);
+      const t = Math.sqrt((2 * h) / GRAVITY);
+      const landX = d.x + d.vx * t;
+      if (Math.abs(landX - tx) < 14 + d.bombs.length * 10 && (drops.length === 0 || d.frame - drops[drops.length - 1] > 10)) {
+        drop = true;
+        drops.push(d.frame);
+      }
+      if (d.bombs.length >= 1 && drops.length >= 2) turned = true;
+    }
+    inputs.push(ix, iy);
+    droneStep(s, me, d, ix, iy, rngCopy, drop);
+    if (kind === 'bomber' && turned && inputs.length > (drops[drops.length - 1] + 40) * 2) break;
+    void speed;
+  }
+  return { inputs, drops };
+}
+
+/** Attack with a strike or bomber drone when the target's position is known. */
+export function planDroneAttack(s: MatchState, difficulty: Difficulty): Command | null {
+  const me = s.tanks[s.turn];
+  if (difficulty === 'recruit') return null;
+  const hasStrike = me.items.droneStrike > 0;
+  const hasBomber = me.items.droneBomber > 0;
+  if (!hasStrike && !hasBomber) return null;
+  const belief = believedTarget(s, me);
+  if (belief.certainty !== 'visible' && belief.certainty !== 'lastSeen') return null;
+  const rng = aiRng(s, 11);
+  if (rng.next() > (difficulty === 'veteran' ? 0.6 : 0.3)) return null;
+  const t = belief.tank;
+  const kind = hasStrike && (!hasBomber || rng.next() < 0.5) ? 'strike' : 'bomber';
+  const plan = steerAttack(s, me, kind, t.x, t.y - 14);
+  return { t: 'drone', kind, inputs: plan.inputs, drops: plan.drops };
+}
+
+/** Switch on the EW jammer if we have one. */
+export function planJammer(s: MatchState, difficulty: Difficulty): Command | null {
+  const me = s.tanks[s.turn];
+  if (difficulty === 'recruit' || me.items.jammer <= 0 || me.jammerOn) return null;
+  return { t: 'use', item: 'jammer' };
 }

@@ -20,9 +20,11 @@ export function hashState(s: MatchState): string {
     }
   }
   for (const p of s.pending) nums.push(p.player, p.kind.length, p.x);
+  for (const l of s.loiterers) nums.push(l.id, l.owner, l.x, l.y, l.turnsLeft);
+  nums.push(s.nextDroneId);
   for (const t of s.tanks) {
     nums.push(t.id, t.x, t.y, t.hp, t.alive ? 1 : 0, t.facing, t.fuel, t.parachutes, t.angle, t.power, t.walkIn, t.walkInX, t.walkInSelfX, t.chuteExtra);
-    nums.push(t.shield ? t.shield.hp : -1, t.shield ? t.shield.kind.length : 0, t.usedShieldThisTurn ? 1 : 0, t.usedFuelThisTurn ? 1 : 0, t.radar ? 1 : 0, t.turnsThisRound, t.usedScanThisTurn ? 1 : 0, t.usedDroneThisTurn ? 1 : 0);
+    nums.push(t.shield ? t.shield.hp : -1, t.shield ? t.shield.kind.length : 0, t.usedShieldThisTurn ? 1 : 0, t.usedFuelThisTurn ? 1 : 0, t.radar ? 1 : 0, t.turnsThisRound, t.usedScanThisTurn ? 1 : 0, t.usedDroneThisTurn ? 1 : 0, t.jammerOn ? 1 : 0, t.ciws ? 1 : 0);
     for (const k of Object.keys(t.items).sort()) nums.push(t.items[k as keyof typeof t.items]);
     for (const k of Object.keys(t.ammo).sort()) nums.push(Number.isFinite(t.ammo[k as keyof typeof t.ammo]) ? t.ammo[k as keyof typeof t.ammo] : -1);
   }
