@@ -1,6 +1,7 @@
 import { AMMO, AmmoId, ROUNDS_TO_WIN, TankClassId, WIND_MAX, WIND_MIN, WIND_STEP, WORLD_W, TANK_CLASSES } from './config';
 import { directDamage, distToTank, splashDamage } from './damage';
 import { simulateShot } from './projectile';
+import { WALK_IN_TOLERANCE } from './ai';
 import { Rng } from './rng';
 import { COLS, DirtyRect, ROWS, Terrain, carveCircle, collapseTerrain, createEmptyTerrain, fillTerrain, generateHeights } from './terrain';
 import { FallResult, Tank, applyDamage, clampAngle, clampPower, createTank, moveTank, restingY, settleTank } from './tank';
@@ -131,6 +132,14 @@ function checkRoundEnd(s: MatchState, events: SimEvent[]): boolean {
 function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, power: number, events: SimEvent[]): void {
   const ammo = AMMO[ammoId];
   if (Number.isFinite(tank.ammo[ammoId])) tank.ammo[ammoId] -= 1;
+  // Walk-in memory (used by the AI): count repeat shots while neither tank moves.
+  const foe = s.tanks.find((t) => t.id !== tank.id && t.alive);
+  if (foe) {
+    const same = Math.abs(foe.x - tank.walkInX) < WALK_IN_TOLERANCE && Math.abs(tank.x - tank.walkInSelfX) < WALK_IN_TOLERANCE;
+    tank.walkIn = same ? tank.walkIn + 1 : 1;
+    tank.walkInX = foe.x;
+    tank.walkInSelfX = tank.x;
+  }
   const shot = simulateShot(s.terrain, s.tanks, tank, angle, power, s.wind);
   events.push({ e: 'shot', tank: tank.id, ammo: ammoId, angle, power, path: shot.path, impact: shot.impact });
   const wasAlive = s.tanks.map((t) => t.alive);

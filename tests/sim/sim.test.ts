@@ -271,26 +271,49 @@ describe('collapse', () => {
 });
 
 describe('ai', () => {
-  it('a veteran lands shots close to the target', async () => {
-    const { planShot, planDrive } = await import('../../src/sim');
+  it('a veteran walks its fire onto a stationary target', async () => {
+    const { planShot } = await import('../../src/sim');
     let hits = 0;
     let n = 0;
     for (let seed = 1; seed <= 6; seed++) {
       const { state } = createMatch({ seed, classes: ['bulwark', 'jackal'] });
+      const me = state.tanks[state.turn];
       const target = state.tanks[1 - state.turn];
-      const hpBefore = target.hp;
-      const drive = planDrive(state, 'veteran');
-      if (drive) applyCommand(state, { t: 'move', ...drive });
-      applyCommand(state, planShot(state, 'veteran'));
-      n++;
-      if (target.hp < hpBefore) hits++;
+      me.hp = target.hp = 1e6;
+      for (let k = 0; k < 3; k++) {
+        state.turn = me.id;
+        const before = target.hp;
+        applyCommand(state, planShot(state, 'veteran'));
+        n++;
+        if (target.hp < before) hits++;
+      }
     }
-    expect(hits).toBeGreaterThanOrEqual(Math.ceil(n * 0.6));
+    expect(hits).toBeGreaterThanOrEqual(Math.ceil(n * 0.5));
   });
   it('plans are deterministic', async () => {
     const { planShot } = await import('../../src/sim');
     const a = createMatch({ seed: 5, classes: ['bulwark', 'jackal'] }).state;
     const b = createMatch({ seed: 5, classes: ['bulwark', 'jackal'] }).state;
     expect(planShot(a, 'regular')).toEqual(planShot(b, 'regular'));
+  });
+});
+
+describe('ai walk-in', () => {
+  it('repeat shots build up, moving resets them', () => {
+    const { state } = createMatch({ seed: 21, classes: ['bulwark', 'jackal'] });
+    const ai = state.tanks[state.turn];
+    const human = state.tanks[1 - state.turn];
+    ai.hp = human.hp = 9999; // the straight-up test shots land on the shooter
+    const lob = (s: MatchState) => applyCommand(s, { t: 'fire', ammo: 'standard', angle: 90, power: 5 });
+    lob(state); // ai shot 1
+    lob(state); // human
+    lob(state); // ai shot 2, nobody moved
+    expect(ai.walkIn).toBe(2);
+    const hx = human.x;
+    applyCommand(state, { t: 'move', dir: human.facing, dist: 60 }); // human relocates
+    expect(Math.abs(human.x - hx)).toBeGreaterThan(30);
+    lob(state);
+    lob(state); // ai shot 3, target moved
+    expect(ai.walkIn).toBe(1);
   });
 });

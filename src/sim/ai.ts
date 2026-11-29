@@ -7,12 +7,20 @@ import { Tank, clampAngle, moveTank, settleTank } from './tank';
 
 export type Difficulty = 'recruit' | 'regular' | 'veteran';
 
+/** Moving more than this (world units) breaks the enemy's walk-in. */
+export const WALK_IN_TOLERANCE = 25;
+/** Error multiplier on the first shot after either tank moves. */
+const RELOCATED_ERROR = 1.35;
+
 export const DIFFICULTIES: Difficulty[] = ['recruit', 'regular', 'veteran'];
 
 interface Skill {
   /** Max aim error in degrees / power points (uniform). */
   angleErr: number;
   powerErr: number;
+  /** How much the error shrinks per repeat shot at a stationary target, and the floor. */
+  focusStep: number;
+  focusMin: number;
   /** Candidate drive offsets (world units) to look for a better firing spot. */
   moves: number[];
   /** Chance to pick AP / HE when they fit the situation. */
@@ -21,9 +29,9 @@ interface Skill {
 }
 
 const SKILL: Record<Difficulty, Skill> = {
-  recruit: { angleErr: 3, powerErr: 6, moves: [0], useAp: 0, useHe: 0.15 },
-  regular: { angleErr: 1, powerErr: 3, moves: [0, -50, 50], useAp: 0.5, useHe: 0.4 },
-  veteran: { angleErr: 0, powerErr: 1, moves: [0, -40, 40, -90, 90], useAp: 0.85, useHe: 0.7 },
+  recruit: { angleErr: 4, powerErr: 8, focusStep: 0.08, focusMin: 0.65, moves: [0], useAp: 0, useHe: 0.15 },
+  regular: { angleErr: 3.5, powerErr: 7, focusStep: 0.12, focusMin: 0.55, moves: [0, -50, 50], useAp: 0.4, useHe: 0.25 },
+  veteran: { angleErr: 1, powerErr: 2, focusStep: 0.22, focusMin: 0.3, moves: [0, -40, 40, -90, 90], useAp: 0.85, useHe: 0.7 },
 };
 
 export interface ShotPlan {
@@ -112,9 +120,13 @@ export function planShot(s: MatchState, difficulty: Difficulty): Command {
   const skill = SKILL[difficulty];
   const shot = findShot(s, me, target);
   const rng = aiRng(s, 1);
-  // "Walking in" fire: each shot this round the AI corrects a bit more (like a gunner adjusting).
-  const shotsSoFar = Math.floor((s.turnNumber - 1) / 2);
-  const focus = Math.max(0.35, 1 - shotsSoFar * (difficulty === 'recruit' ? 0.12 : 0.22));
+  // "Walking in" fire: repeat shots at a target that hasn't moved get more accurate, like a gunner
+  // adjusting. If either tank has moved since, the AI has to find the range again.
+  const sameSpot = Math.abs(target.x - me.walkInX) < WALK_IN_TOLERANCE && Math.abs(me.x - me.walkInSelfX) < WALK_IN_TOLERANCE;
+  const shotsSoFar = sameSpot ? me.walkIn : 0;
+  // Right after someone relocates, the gunner is less sure than on a fresh first shot.
+  const relocated = me.walkIn > 0 && !sameSpot;
+  const focus = relocated ? RELOCATED_ERROR : Math.max(skill.focusMin, 1 - shotsSoFar * skill.focusStep);
   const aErr = skill.angleErr * focus;
   const pErr = skill.powerErr * focus;
   const angle = clampAngle(me.cls, shot.angle + Math.round(rng.range(-aErr, aErr)));

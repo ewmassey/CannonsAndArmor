@@ -38,6 +38,13 @@ export interface Tank {
   power: number;
   ammo: Record<AmmoId, number>;
   ammoSel: AmmoId;
+  /**
+   * Gunner's "walking in" memory: how many shots in a row this tank has fired with both it and
+   * its target staying put, and where they were. Moving (either tank) resets it.
+   */
+  walkIn: number;
+  walkInX: number;
+  walkInSelfX: number;
 }
 
 export interface FallResult {
@@ -78,6 +85,9 @@ export function createTank(id: number, cls: TankClassId, x: number, y: number): 
     power: 65,
     ammo,
     ammoSel: 'standard',
+    walkIn: 0,
+    walkInX: -1e9,
+    walkInSelfX: -1e9,
   };
 }
 

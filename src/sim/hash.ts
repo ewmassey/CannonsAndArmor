@@ -11,7 +11,7 @@ export function hashState(s: MatchState): string {
   };
   const nums: number[] = [s.rng.state, s.round, s.turn, s.turnNumber, s.firstPlayer, s.wind, ...s.scores, s.phase.length];
   for (const t of s.tanks) {
-    nums.push(t.id, t.x, t.y, t.hp, t.alive ? 1 : 0, t.facing, t.fuel, t.parachutes, t.angle, t.power);
+    nums.push(t.id, t.x, t.y, t.hp, t.alive ? 1 : 0, t.facing, t.fuel, t.parachutes, t.angle, t.power, t.walkIn, t.walkInX, t.walkInSelfX);
     for (const k of Object.keys(t.ammo).sort()) nums.push(Number.isFinite(t.ammo[k as keyof typeof t.ammo]) ? t.ammo[k as keyof typeof t.ammo] : -1);
   }
   bytes(new Uint8Array(new Float64Array(nums).buffer));
