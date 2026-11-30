@@ -225,12 +225,12 @@ describe('maps', () => {
     expect(hashState(a)).toBe(hashState(b));
   });
   it('concrete rubble survives explosions', async () => {
-    const { CONCRETE, carveCircle } = await import('../../src/sim');
+    const { CONCRETE, COLS, carveCircle } = await import('../../src/sim');
     const { state } = createMatch({ seed: 3, classes: ['bulwark', 'jackal'], map: 'outskirts' });
     const idx = state.terrain.cells.findIndex((v) => v === CONCRETE);
     expect(idx).toBeGreaterThan(-1);
-    const c = idx % 1500;
-    const r = Math.floor(idx / 1500);
+    const c = idx % COLS;
+    const r = Math.floor(idx / COLS);
     carveCircle(state.terrain, c * 2, r * 2, 40);
     expect(state.terrain.cells[idx]).toBe(CONCRETE);
   });

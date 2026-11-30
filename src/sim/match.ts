@@ -67,7 +67,10 @@ export type Phase = 'shopping' | 'aiming' | 'roundOver' | 'matchOver';
 
 export interface MatchSetup {
   seed: number;
-  classes: [TankClassId, TankClassId];
+  /** One class per player (2-4 players). */
+  classes: TankClassId[];
+  /** Team of each player; defaults to everyone on their own team (free-for-all). */
+  teams?: number[];
   /** Battlefield; 'random' picks a new one each round. Defaults to Ridgeline. */
   map?: MapId | 'random';
 }
@@ -108,6 +111,10 @@ export interface MatchState {
   nextDroneId: number;
   /** This round's battlefield. */
   map: MapId;
+  /** Team of each player (index = player id). Scores are kept per team. */
+  teams: number[];
+  /** Where each tank deployed this round (public knowledge). */
+  spawnXs: number[];
   round: number;
   scores: number[];
   turn: number;
@@ -209,23 +216,51 @@ export function createMatch(setup: MatchSetup): { state: MatchState; events: Sim
     rng,
     terrain: createEmptyTerrain(),
     tanks: [],
-    players: [0, 1].map(() => ({ credits: ECONOMY.start, inventory: emptyInventory(), ready: false })),
-    intel: [0, 1].map(() => [newIntel(), newIntel()]),
+    players: setup.classes.map(() => ({ credits: ECONOMY.start, inventory: emptyInventory(), ready: false })),
+    intel: setup.classes.map(() => setup.classes.map(() => newIntel())),
     pending: [],
     loiterers: [],
     nextDroneId: 1,
     map: 'ridgeline',
+    teams: setup.teams && setup.teams.length === setup.classes.length ? [...setup.teams] : setup.classes.map((_, i) => i),
+    spawnXs: [],
     round: 0,
-    scores: [0, 0],
+    scores: [],
     turn: 0,
     turnNumber: 0,
-    firstPlayer: rng.int(0, 1),
+    firstPlayer: rng.int(0, setup.classes.length - 1),
     wind: 0,
     phase: 'shopping',
   };
+  state.scores = new Array(Math.max(...state.teams) + 1).fill(0);
   const events: SimEvent[] = [];
   startRound(state, events);
   return { state, events };
+}
+
+/** Are two players enemies (on different teams)? */
+export function areEnemies(s: MatchState, a: number, b: number): boolean {
+  return a !== b && s.teams[a] !== s.teams[b];
+}
+
+/**
+ * Deployment spots. Two tanks keep the classic ~2100-unit duel distance; three or four spread out
+ * across the map, with teammates deploying next to each other.
+ */
+function spawnPositions(s: MatchState): number[] {
+  const n = s.tanks.length || s.setup.classes.length;
+  if (n === 2) {
+    const half = s.rng.int(950, 1150);
+    return [WORLD_W / 2 - half, WORLD_W / 2 + half];
+  }
+  const margin = 380;
+  const step = (WORLD_W - 2 * margin) / (n - 1);
+  const slots = Array.from({ length: n }, (_, i) => Math.round(margin + i * step + s.rng.int(-70, 70)));
+  // order players so teammates sit side by side (free-for-all: by player id)
+  const order = s.setup.classes.map((_, i) => i).sort((a, b) => s.teams[a] - s.teams[b] || a - b);
+  const xs = new Array<number>(n);
+  order.forEach((p, k) => (xs[p] = slots[k]));
+  return xs;
 }
 
 /** New battlefield, then the shop. Tanks deploy once both players are ready. */
@@ -233,17 +268,17 @@ function startRound(s: MatchState, events: SimEvent[]): void {
   s.round += 1;
   const choice = s.setup.map ?? 'ridgeline';
   s.map = choice === 'random' ? MAP_ORDER[s.rng.int(0, MAP_ORDER.length - 1)] : choice;
-  const x0 = s.rng.int(350, 650);
-  const x1 = WORLD_W - s.rng.int(350, 650);
-  fillTerrain(s.terrain, generateHeights(s.rng, [x0, x1], s.map));
-  addMapFeatures(s.terrain, s.rng, s.map, [x0, x1]);
-  s.tanks = [x0, x1].map((x, i) => {
+  const xs = spawnPositions(s);
+  s.spawnXs = xs;
+  fillTerrain(s.terrain, generateHeights(s.rng, xs, s.map));
+  addMapFeatures(s.terrain, s.rng, s.map, xs);
+  s.tanks = xs.map((x, i) => {
     const t = createTank(i, s.setup.classes[i], x, 0);
     t.y = restingY(s.terrain, x, 0);
     return t;
   });
   s.wind = s.rng.int(-MAPS[s.map].windStart, MAPS[s.map].windStart);
-  s.turn = s.round === 1 ? s.firstPlayer : (s.firstPlayer + s.round - 1) % 2;
+  s.turn = (s.firstPlayer + s.round - 1) % s.tanks.length;
   s.turnNumber = 0;
   s.phase = 'shopping';
   s.intel = s.tanks.map(() => s.tanks.map(() => newIntel()));
@@ -366,7 +401,7 @@ function resolveStrikes(s: MatchState, player: number, events: SimEvent[]): void
   s.tanks.forEach((t, i) => {
     if (wasAlive[i] && !t.alive) {
       events.push({ e: 'destroyed', tank: t.id });
-      if (t.id !== caller.id) addCredits(s, caller.id, ECONOMY.kill, 'kill', events);
+      if (areEnemies(s, t.id, caller.id)) addCredits(s, caller.id, ECONOMY.kill, 'kill', events);
     }
   });
   updateSightings(s);
@@ -395,12 +430,13 @@ function nextTurn(s: MatchState, events: SimEvent[]): void {
 }
 
 function checkRoundEnd(s: MatchState, events: SimEvent[]): boolean {
-  const alive = s.tanks.filter((t) => t.alive);
-  if (alive.length > 1) return false;
-  const winner = alive.length === 1 ? alive[0].id : null;
+  const aliveTeams = [...new Set(s.tanks.filter((t) => t.alive).map((t) => s.teams[t.id]))];
+  if (aliveTeams.length > 1) return false;
+  // `winner` is a team id (in free-for-all, the same as the player id)
+  const winner = aliveTeams.length === 1 ? aliveTeams[0] : null;
   if (winner !== null) {
     s.scores[winner] += 1;
-    addCredits(s, winner, ECONOMY.survive, 'survive', events);
+    for (const t of s.tanks) if (t.alive && s.teams[t.id] === winner) addCredits(s, t.id, ECONOMY.survive, 'survive', events);
   }
   stowInventory(s);
   events.push({ e: 'roundEnd', winner, scores: [...s.scores] });
@@ -512,7 +548,7 @@ function explode(
     const r = hitTank(t, amount, fromCluster, shieldMult);
     if (r.absorbed > 0 || r.shieldBroke) events.push({ e: 'shield', tank: t.id, absorbed: r.absorbed, hp: t.shield?.hp ?? 0, broke: r.shieldBroke });
     if (r.hpDamage > 0) events.push({ e: 'damage', tank: t.id, amount: r.hpDamage, hp: t.hp, source, face, mult });
-    if (t.id !== shooter.id) addCredits(s, shooter.id, (r.hpDamage + r.absorbed) * ECONOMY.perDamage, 'damage', events);
+    if (areEnemies(s, t.id, shooter.id)) addCredits(s, shooter.id, (r.hpDamage + r.absorbed) * ECONOMY.perDamage, 'damage', events);
   }
 }
 
@@ -528,8 +564,8 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
     tank.walkInSelfX = tank.x;
   }
   const wasAlive = s.tanks.map((t) => t.alive);
-  // Muzzle flash: everyone else sees the shooter through their next turn.
-  for (const o of s.tanks) if (o.id !== tank.id) reveal(s, o.id, tank.id, s.turnNumber + 1);
+  // Muzzle flash: every enemy sees the shooter until after their next turn.
+  for (const o of s.tanks) if (areEnemies(s, o.id, tank.id)) reveal(s, o.id, tank.id, s.turnNumber + s.tanks.length - 1);
   const m = muzzle(tank, angle);
   const speed = power * POWER_TO_SPEED;
   const start = { x: m.x, y: m.y, vx: m.dx * speed, vy: m.dy * speed };
@@ -539,7 +575,7 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
     // Proximity fuse: any enemy loitering drone the shell passes near is destroyed.
     const p = main.path;
     s.loiterers = s.loiterers.filter((l) => {
-      if (l.owner === tank.id) return true;
+      if (!areEnemies(s, l.owner, tank.id)) return true;
       for (let i = 0; i < p.length; i += 2) {
         const dx = p[i] - l.x;
         const dy = p[i + 1] - l.y;
@@ -580,7 +616,7 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
   s.tanks.forEach((t, i) => {
     if (wasAlive[i] && !t.alive) {
       events.push({ e: 'destroyed', tank: t.id });
-      if (t.id !== tank.id) addCredits(s, tank.id, ECONOMY.kill, 'kill', events);
+      if (areEnemies(s, t.id, tank.id)) addCredits(s, tank.id, ECONOMY.kill, 'kill', events);
     }
   });
 
@@ -590,7 +626,7 @@ function resolveFire(s: MatchState, tank: Tank, ammoId: AmmoId, angle: number, p
 /** A tank that drives near an enemy loitering drone gets dived on. Returns true if the round ended. */
 function loiterCheck(s: MatchState, tank: Tank, events: SimEvent[]): boolean {
   const near = s.loiterers.find((l) => {
-    if (l.owner === tank.id) return false;
+    if (!areEnemies(s, l.owner, tank.id)) return false;
     const dx = l.x - tank.x;
     const dy = l.y - (tank.y - 12);
     return dx * dx + dy * dy <= LOITER_TRIGGER * LOITER_TRIGGER;
@@ -614,7 +650,7 @@ function loiterCheck(s: MatchState, tank: Tank, events: SimEvent[]): boolean {
   s.tanks.forEach((t, i) => {
     if (wasAlive[i] && !t.alive) {
       events.push({ e: 'destroyed', tank: t.id });
-      if (t.id !== owner.id) addCredits(s, owner.id, ECONOMY.kill, 'kill', events);
+      if (areEnemies(s, t.id, owner.id)) addCredits(s, owner.id, ECONOMY.kill, 'kill', events);
     }
   });
   updateSightings(s);
@@ -718,8 +754,8 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
         tank.usedScanThisTurn = true;
         const revealed: number[] = [];
         for (const t of s.tanks) {
-          if (t.id === tank.id || !t.alive) continue;
-          reveal(s, tank.id, t.id, s.turnNumber + 2);
+          if (!areEnemies(s, tank.id, t.id) || !t.alive) continue;
+          reveal(s, tank.id, t.id, s.turnNumber + s.tanks.length);
           revealed.push(t.id);
         }
         events.push({ e: 'scan', player: tank.id, revealed });
@@ -748,7 +784,7 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       if (kind === 'recon') tank.usedDroneThisTurn = true;
       const drops = Array.isArray(cmd.drops) ? cmd.drops.map((v) => Math.floor(Number(v) || 0)) : [];
       const d = flyDrone(s, tank, cmd.inputs.map((v) => Number(v) || 0), kind, drops, s.rng);
-      for (const id of d.revealed) reveal(s, tank.id, id, s.turnNumber + 2);
+      for (const id of d.revealed) reveal(s, tank.id, id, s.turnNumber + s.tanks.length);
       const bombFlights = d.bombs.map((b) => flyWithBounces(s, tank, { x: b.x, y: b.y, vx: b.vx, vy: b.vy }, DRONE_BOMB, { id: tank.id, frames: 4 }, false));
       events.push({
         e: 'drone',
@@ -782,7 +818,7 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
       s.tanks.forEach((t, i) => {
         if (wasAlive[i] && !t.alive) {
           events.push({ e: 'destroyed', tank: t.id });
-          if (t.id !== tank.id) addCredits(s, tank.id, ECONOMY.kill, 'kill', events);
+          if (areEnemies(s, t.id, tank.id)) addCredits(s, tank.id, ECONOMY.kill, 'kill', events);
         }
       });
       if (!checkRoundEnd(s, events)) nextTurn(s, events);
@@ -818,8 +854,10 @@ export function applyCommand(s: MatchState, cmd: Command): SimEvent[] {
 /** Deep copy (used for save/restore and determinism tests). */
 export function cloneState(s: MatchState): MatchState {
   return {
-    setup: { seed: s.setup.seed, classes: [...s.setup.classes] as [TankClassId, TankClassId], map: s.setup.map },
+    setup: { seed: s.setup.seed, classes: [...s.setup.classes], teams: s.setup.teams ? [...s.setup.teams] : undefined, map: s.setup.map },
     map: s.map,
+    teams: [...s.teams],
+    spawnXs: [...s.spawnXs],
     rng: new Rng(s.rng.state),
     terrain: { cells: new Uint8Array(s.terrain.cells) },
     tanks: s.tanks.map((t) => ({ ...t, ammo: { ...t.ammo }, items: { ...t.items }, shield: t.shield ? { ...t.shield } : null })),
