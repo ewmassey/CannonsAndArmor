@@ -1,7 +1,7 @@
 {
   "name": "Cannons & Armor",
   "short_name": "Cannons",
-  "description": "Turn-based tactical tank artillery. Pass-and-play on any phone, tablet or laptop.",
+  "description": "Turn-based tank artillery with drones, air strikes and fog of war. Free to play in your browser on any phone, tablet or laptop.",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
