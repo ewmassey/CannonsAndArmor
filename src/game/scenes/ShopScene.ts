@@ -124,7 +124,7 @@ export class ShopScene extends Phaser.Scene {
     const me = s.players[this.human];
     const foe = 1 - this.human;
 
-    add(this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.88).setOrigin(0).setInteractive()).on('pointerdown', () => this.hideTip());
+    add(this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.97).setOrigin(0).setInteractive()).on('pointerdown', () => this.hideTip());
     const pw = Math.min(W - 24 * u, 680 * u);
     const px = (W - pw) / 2;
     const top = 14 * u;
@@ -134,10 +134,11 @@ export class ShopScene extends Phaser.Scene {
 
     text(px, top, `ARMORY · ROUND ${s.round}`, 24, PAL.hudText, FONT_HEAD);
     text(px + pw, top, `₵ ${me.credits}`, 26, PAL.amber, FONT_HEAD).setOrigin(1, 0);
-    text(px, top + 34 * u, `${TEAM_NAMES[foe]} (${TANK_CLASSES[s.setup.classes[foe]].name.toUpperCase()}) BOUGHT: ${this.aiSummary}`, 13, PAL.hudDim);
+    const intel = text(px, top + 34 * u, `${TEAM_NAMES[foe]} (${TANK_CLASSES[s.setup.classes[foe]].name.toUpperCase()}) BOUGHT: ${this.aiSummary}`, 13, PAL.hudDim).setWordWrapWidth(pw);
+    const narrow = pw < 600 * u;
 
     // tabs
-    const tabY = top + 78 * u;
+    const tabY = Math.max(top + 78 * u, intel.y + intel.height + 26 * u);
     const tw = (pw - (CATEGORIES.length - 1) * 8 * u) / CATEGORIES.length;
     CATEGORIES.forEach((c, i) => {
       add(
@@ -158,14 +159,15 @@ export class ShopScene extends Phaser.Scene {
     const items = SHOP.filter((i) => i.category === this.tab);
     const rowY0 = tabY + 28 * u;
     const footer = 70 * u;
-    const rowH = Math.min(66 * u, (H - rowY0 - footer) / items.length);
+    const rowH = Math.min(narrow ? 84 * u : 66 * u, (H - rowY0 - footer) / items.length);
     const g = add(this.add.graphics());
     items.forEach((item, i) => {
       const y = rowY0 + i * rowH;
       const cy = y + rowH / 2;
       panel(g, px, y + 4 * u, pw, rowH - 8 * u);
       const owned = me.inventory[item.id];
-      const name = text(px + 14 * u, cy, `${item.name.toUpperCase()}  ⓘ`, 19, PAL.hudText, FONT_HEAD).setOrigin(0, 0.5);
+      // narrow (portrait) screens: name on top, price underneath; wide: one line
+      const name = text(px + 14 * u, narrow ? cy - 13 * u : cy, `${item.name.toUpperCase()}  ⓘ`, narrow ? 17 : 19, PAL.hudText, FONT_HEAD).setOrigin(0, 0.5);
       // tap (phone) or hover (mouse) the name for details
       name.setInteractive({ useHandCursor: true });
       const tipAt = () => this.showTip(item, px + 10 * u, y + rowH - 2 * u, Math.min(pw - 20 * u, 520 * u), u);
@@ -174,7 +176,8 @@ export class ShopScene extends Phaser.Scene {
       name.on('pointerout', (p: Phaser.Input.Pointer) => !p.wasTouch && this.hideTip());
 
       const cost = costFor(item.id, s.setup.classes[this.human]);
-      text(px + pw - 230 * u, cy, `₵${cost}`, 19, cost < item.cost ? '#9bdc7a' : PAL.amber, FONT_HEAD).setOrigin(0.5);
+      if (narrow) text(px + 14 * u, cy + 15 * u, `₵${cost}`, 17, cost < item.cost ? '#9bdc7a' : PAL.amber, FONT_HEAD).setOrigin(0, 0.5);
+      else text(px + pw - 230 * u, cy, `₵${cost}`, 19, cost < item.cost ? '#9bdc7a' : PAL.amber, FONT_HEAD).setOrigin(0.5);
       const bs = Math.min(46 * u, rowH - 16 * u);
       add(
         new Button(this, px + pw - 160 * u, cy, {

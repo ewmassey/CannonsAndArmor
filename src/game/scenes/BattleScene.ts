@@ -225,7 +225,9 @@ export class BattleScene extends Phaser.Scene {
 
   private fitZoom(): void {
     const H = this.scale.height;
-    this.baseZoom = H / 640;
+    const W = this.scale.width;
+    // Show ~640 units of height, but never less than ~560 units of width (portrait phones).
+    this.baseZoom = Math.min(H / 640, W / 560);
     this.cameras.main.setZoom(this.clampZoom(this.baseZoom));
   }
 

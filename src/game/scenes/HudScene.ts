@@ -50,6 +50,7 @@ export class HudScene extends Phaser.Scene {
   private btnCancel!: Button;
   private scanUntil = 0;
   private killcam = false;
+  private portrait = false;
   private chips = { cw: 0, ch: 0, y: 0, right: 0, gap: 0 };
 
   private btnLeft!: Button;
@@ -187,13 +188,19 @@ export class HudScene extends Phaser.Scene {
     const m = 10 * u;
     const fs = (px: number) => `${Math.round(px * u)}px`;
 
-    // Top: HP panels
-    const pw = Math.min(210 * u, (W - L - R) / 2 - 70 * u);
+    // Top: HP panels (portrait: they share the full width and the readouts go underneath)
+    this.portrait = portrait;
+    const pw = portrait ? (W - L - R - 3 * m - 44 * u) / 2 : Math.min(210 * u, (W - L - R) / 2 - 70 * u);
     const ph = 42 * u;
-    this.layoutRects.hp = [
-      { x: L + m, y: T + m, w: pw, h: ph },
-      { x: W - R - m - pw - 44 * u, y: T + m, w: pw, h: ph },
-    ];
+    this.layoutRects.hp = portrait
+      ? [
+          { x: L + m, y: T + m, w: pw, h: ph },
+          { x: L + 2 * m + pw, y: T + m, w: pw, h: ph },
+        ]
+      : [
+          { x: L + m, y: T + m, w: pw, h: ph },
+          { x: W - R - m - pw - 44 * u, y: T + m, w: pw, h: ph },
+        ];
     for (const p of [0, 1]) {
       const r = this.layoutRects.hp[p];
       this.nameText[p].setFontSize(fs(11)).setPosition(r.x + 8 * u, r.y + 5 * u);
@@ -203,8 +210,9 @@ export class HudScene extends Phaser.Scene {
 
     // Top center: round + wind
     const cx = W / 2;
-    this.roundText.setFontSize(fs(11)).setPosition(cx, T + m);
-    this.windText.setFontSize(fs(15)).setPosition(cx, T + m + 15 * u);
+    const readY = portrait ? T + m + ph + 8 * u : T + m;
+    this.roundText.setFontSize(fs(11)).setPosition(cx, readY);
+    this.windText.setFontSize(fs(15)).setPosition(cx, readY + 15 * u);
     this.layoutRects.wind = { x: cx, y: T + m + 40 * u };
     this.callout.setFontSize(fs(24)).setPosition(cx, H * (portrait ? 0.24 : 0.3));
 
@@ -232,7 +240,7 @@ export class HudScene extends Phaser.Scene {
     this.btnConfirm.resize(170 * u, 52 * u, Math.round(20 * u)).setPosition(W / 2 + 95 * u, H - B - m - 26 * u);
     this.btnCancel.resize(150 * u, 52 * u, Math.round(18 * u)).setPosition(W / 2 - 85 * u, H - B - m - 26 * u);
     const hp0 = this.layoutRects.hp[0];
-    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, hp0.y + hp0.h + 6 * u);
+    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, hp0.y + hp0.h + (portrait ? 26 * u : 6 * u));
 
     const fw = 96 * u;
     const fireX = W - R - m - fw / 2;
@@ -712,12 +720,15 @@ export class HudScene extends Phaser.Scene {
       g.fillStyle(0x0b0d09, 1).fillRect(bx, by, bw, 7 * u);
       if (!hidden) g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 7 * u);
       for (let i = 1; i < 10; i++) g.fillStyle(0x0b0d09, 0.6).fillRect(bx + (bw * i) / 10, by, 1, 7 * u);
-      this.nameText[t.id].setText(`${TEAM_NAMES[t.id]} · ${cls.name.toUpperCase()}`);
+      // drop the class name if the panel is too narrow for it
+      const full = `${TEAM_NAMES[t.id]} · ${cls.name.toUpperCase()}`;
+      this.nameText[t.id].setText(full);
+      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(TEAM_NAMES[t.id]);
       this.hpText[t.id].setText(hidden ? 'HIDDEN' : `${Math.max(0, Math.round(hp))} HP${t.parachutes > 0 ? '  ⛉' : ''}`);
     }
 
     const sc = this.battle.displayScores;
-    this.roundText.setText(`ROUND ${s.round}   ${TEAM_NAMES[0]} ${sc[0]} – ${sc[1]} ${TEAM_NAMES[1]}`);
+    this.roundText.setText(this.portrait ? `ROUND ${s.round} · ${sc[0]}–${sc[1]}` : `ROUND ${s.round}   ${TEAM_NAMES[0]} ${sc[0]} – ${sc[1]} ${TEAM_NAMES[1]}`);
     const w = s.wind;
     const arrows = w === 0 ? '' : (w > 0 ? '▶' : '◀').repeat(Math.ceil(Math.abs(w) / 3.4));
     this.windText.setText(w === 0 ? 'WIND · CALM' : w > 0 ? `WIND ${Math.abs(w)} ${arrows}` : `${arrows} ${Math.abs(w)} WIND`);

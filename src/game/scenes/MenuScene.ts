@@ -81,6 +81,8 @@ export class MenuScene extends Phaser.Scene {
         })
         .setOrigin(0.5),
     );
+    if (title.width > W * 0.92) title.setScale((W * 0.92) / title.width);
+    const portrait = H > W;
     add(
       this.add
         .text(W / 2, title.y + 34 * u, 'TACTICAL TANK ARTILLERY', {
@@ -93,8 +95,9 @@ export class MenuScene extends Phaser.Scene {
     );
 
     // Player loadouts.
-    const rowY = H * 0.36;
+    const rowY = portrait ? H * 0.3 : H * 0.36;
     const colGap = Math.min(W * 0.24, 200 * u);
+    const colW = Math.min(170 * u, W / 2 - 24 * u);
     for (const p of [0, 1]) {
       const x = W / 2 + (p === 0 ? -colGap : colGap);
       add(
@@ -109,7 +112,7 @@ export class MenuScene extends Phaser.Scene {
       const cls = TANK_CLASSES[this.classes[p]];
       const btn = add(
         new Button(this, x, rowY, {
-          w: 170 * u,
+          w: colW,
           h: 46 * u,
           label: `◀  ${cls.name.toUpperCase()}  ▶`,
           size: Math.round(19 * u),
@@ -132,7 +135,7 @@ export class MenuScene extends Phaser.Scene {
         const next = CAMOS.find((c) => c.unlock > profile().stats.wins);
         add(
           new Button(this, x, btn.y + 112 * u, {
-            w: 170 * u,
+            w: colW,
             h: 34 * u,
             label: `CAMO: ${camo.name.toUpperCase()}`,
             size: Math.round(13 * u),
@@ -161,7 +164,7 @@ export class MenuScene extends Phaser.Scene {
       if (p === 1) {
         add(
           new Button(this, x, btn.y + 112 * u, {
-            w: 170 * u,
+            w: colW,
             h: 34 * u,
             label: `AI: ${this.difficulty.toUpperCase()}`,
             size: Math.round(14 * u),
@@ -192,11 +195,11 @@ export class MenuScene extends Phaser.Scene {
 
     const mapLabel = this.map === 'random' ? 'RANDOM' : MAPS[this.map].name.toUpperCase();
     add(
-      new Button(this, W / 2, rowY + 112 * u, {
-        w: Math.min(190 * u, colGap * 2 - 180 * u),
-        h: 34 * u,
+      new Button(this, W / 2, portrait ? rowY + 178 * u : rowY + 112 * u, {
+        w: portrait ? Math.min(300 * u, W - 40 * u) : Math.min(190 * u, colGap * 2 - 180 * u),
+        h: portrait ? 42 * u : 34 * u,
         label: `MAP: ${mapLabel}`,
-        size: Math.round(12 * u),
+        size: Math.round((portrait ? 15 : 12) * u),
         font: FONT_MONO,
         onClick: () => {
           const opts: (MapId | 'random')[] = ['random', ...MAP_ORDER];
@@ -210,7 +213,7 @@ export class MenuScene extends Phaser.Scene {
         },
       }),
     );
-    const deployY = Math.max(H * 0.74, rowY + 180 * u);
+    const deployY = portrait ? Math.max(H * 0.66, rowY + 250 * u) : Math.max(H * 0.74, rowY + 180 * u);
     add(
       new Button(this, W / 2, deployY, {
         w: 240 * u,
