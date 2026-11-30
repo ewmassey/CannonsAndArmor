@@ -25,6 +25,7 @@ On iPhone/iPad, tap **Share → Add to Home Screen** to play full-screen like an
 - **Counter-drone:** an **EW Jammer** scrambles enemy drones near you (but gives away your position while on), a **CIWS** turret can shoot them down, and **Flak** shells destroy parked loitering drones.
 - **Fire support:** an **Air Strike** (6 bombs) or **Rod from God** (one exact, devastating hit). Mark the target on the map; it lands at the start of your next turn (not on your first turn). The enemy sees the marker too.
 - Tap the screen during an animation to speed it up.
+- **Modes:** 1v1, free-for-all with 3 or 4 tanks, or 2v2 with an AI ally (MODE on the menu).
 - **Maps:** Ridgeline, Dust Basin, Frozen Pass and Outskirts (or Random). Win matches to unlock **camos**. **Settings** has Large Text and Reduce Screen Shake.
 - Watch the **wind**. Ground with nothing under it collapses. If you fall, your **parachute** saves you once per round.
 - A faint dotted line shows each tank's last shot, to help you adjust.

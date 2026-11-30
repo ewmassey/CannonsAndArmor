@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { Session } from '../session';
-import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES } from '../style';
+import { DPR, FONT_HEAD, FONT_MONO, PAL } from '../style';
 import { Button } from '../ui';
 import { textScale } from '../profile';
 
@@ -23,25 +23,31 @@ export class RoundEndScene extends Phaser.Scene {
     const u = DPR * Math.max(0.8, Math.min(1.4, Math.min(W, H) / DPR / 400)) * textScale();
     this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.8).setOrigin(0).setInteractive();
 
-    const color = data.winner === null ? PAL.hudText : PAL.teamCss[data.winner];
+    // `winner` is a team id (the player id in free-for-all)
+    const viewer = session.ai.findIndex((x) => x == null);
+    const myTeam = viewer >= 0 ? session.state.teams[viewer] : -1;
+    const won = data.winner !== null && data.winner === myTeam;
+    const color = data.winner === null ? PAL.hudText : session.teamColorCss(data.winner);
+    const who = data.winner === null ? '' : won ? (session.teamsMode ? 'YOUR TEAM' : 'YOU') : session.teamName(data.winner);
     const headline =
       data.winner === null
         ? 'ROUND DRAWN'
         : data.matchOver
-          ? session.isAi(data.winner)
-            ? 'DEFEAT — BRAVO WINS THE MATCH'
-            : 'VICTORY — YOU WIN THE MATCH'
-          : session.isAi(data.winner)
-            ? `${TEAM_NAMES[data.winner]} TAKES ROUND ${session.state.round}`
-            : `YOU TAKE ROUND ${session.state.round}`;
+          ? won
+            ? `VICTORY — ${who} WIN${session.teamsMode || who === 'YOU' ? '' : 'S'} THE MATCH`
+            : `DEFEAT — ${who} WINS THE MATCH`
+          : `${who} TAKE${who === 'YOU' || who === 'YOUR TEAM' ? '' : 'S'} ROUND ${session.state.round}`;
     this.add
       .text(W / 2, H / 2 - 70 * u, data.matchOver ? '▮ MISSION COMPLETE' : '▮ ROUND OVER', { fontFamily: FONT_MONO, fontSize: `${Math.round(12 * u)}px`, color: PAL.hudDim })
       .setOrigin(0.5);
     this.add
       .text(W / 2, H / 2 - 36 * u, headline, { fontFamily: FONT_HEAD, fontSize: `${Math.round(34 * u)}px`, color, stroke: '#0d0f0b', strokeThickness: 6 })
-      .setOrigin(0.5);
+      .setOrigin(0.5)
+      .setScale(1);
+    const hl = this.children.list[this.children.list.length - 1] as Phaser.GameObjects.Text;
+    if (hl.width > W * 0.94) hl.setScale((W * 0.94) / hl.width);
     this.add
-      .text(W / 2, H / 2 + 8 * u, `${TEAM_NAMES[0]}  ${data.scores[0]}  —  ${data.scores[1]}  ${TEAM_NAMES[1]}`, {
+      .text(W / 2, H / 2 + 8 * u, session.scoreLine(data.scores), {
         fontFamily: FONT_MONO,
         fontSize: `${Math.round(18 * u)}px`,
         color: PAL.hudText,
@@ -73,7 +79,7 @@ export class RoundEndScene extends Phaser.Scene {
   }
 
   private rematch(old: Session): void {
-    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: old.setup.classes, map: old.setup.map }, old.ai);
+    const session = new Session({ seed: (Math.random() * 2 ** 32) >>> 0, classes: old.setup.classes, teams: old.setup.teams, map: old.setup.map }, old.ai);
     this.registry.set('session', session);
     this.scene.stop('Hud');
     this.scene.stop('Battle');

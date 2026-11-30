@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
-import { AMMO, AMMO_ORDER, AmmoId, DRONES, DRONE_KINDS, DroneKind, SHIELDS, SHIELD_ORDER, TANK_CLASSES, clampAngle, clampPower } from '../../sim';
+import { AMMO, AMMO_ORDER, areEnemies, AmmoId, DRONES, DRONE_KINDS, DroneKind, SHIELDS, SHIELD_ORDER, TANK_CLASSES, clampAngle, clampPower } from '../../sim';
 import { Session } from '../session';
 import { sfx, unlockAudio } from '../sfx';
-import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES, safeInsets } from '../style';
+import { DPR, FONT_HEAD, FONT_MONO, PAL, safeInsets } from '../style';
 import { Button, panel } from '../ui';
 import { textScale } from '../profile';
 import type { BattleScene } from './BattleScene';
@@ -50,7 +50,6 @@ export class HudScene extends Phaser.Scene {
   private btnCancel!: Button;
   private scanUntil = 0;
   private killcam = false;
-  private portrait = false;
   private chips = { cw: 0, ch: 0, y: 0, right: 0, gap: 0 };
 
   private btnLeft!: Button;
@@ -97,8 +96,8 @@ export class HudScene extends Phaser.Scene {
     this.gfx = this.add.graphics();
     const txt = (size: number, color = PAL.hudText, font = FONT_MONO) =>
       this.add.text(0, 0, '', { fontFamily: font, fontSize: `${size}px`, color });
-    for (const p of [0, 1]) {
-      this.nameText.push(txt(12, PAL.teamCss[p]));
+    for (const t of this.session.state.tanks) {
+      this.nameText.push(txt(12, this.session.colorCss(t.id)));
       this.hpText.push(txt(12));
     }
     this.roundText = txt(12, PAL.hudDim).setOrigin(0.5, 0);
@@ -188,20 +187,31 @@ export class HudScene extends Phaser.Scene {
     const m = 10 * u;
     const fs = (px: number) => `${Math.round(px * u)}px`;
 
-    // Top: HP panels (portrait: they share the full width and the readouts go underneath)
-    this.portrait = portrait;
-    const pw = portrait ? (W - L - R - 3 * m - 44 * u) / 2 : Math.min(210 * u, (W - L - R) / 2 - 70 * u);
+    // Top: one HP panel per tank. Classic duel (landscape): panels at the corners with the
+    // readouts between them; otherwise the panels share the top (2 per row in portrait with
+    // 3-4 tanks) and the readouts sit underneath.
+    const n = this.session.state.tanks.length;
     const ph = 42 * u;
-    this.layoutRects.hp = portrait
-      ? [
-          { x: L + m, y: T + m, w: pw, h: ph },
-          { x: L + 2 * m + pw, y: T + m, w: pw, h: ph },
-        ]
-      : [
-          { x: L + m, y: T + m, w: pw, h: ph },
-          { x: W - R - m - pw - 44 * u, y: T + m, w: pw, h: ph },
-        ];
-    for (const p of [0, 1]) {
+    const duel = n === 2 && !portrait;
+    if (duel) {
+      const pw = Math.min(210 * u, (W - L - R) / 2 - 70 * u);
+      this.layoutRects.hp = [
+        { x: L + m, y: T + m, w: pw, h: ph },
+        { x: W - R - m - pw - 44 * u, y: T + m, w: pw, h: ph },
+      ];
+    } else {
+      const cols = portrait ? 2 : n;
+      const avail = W - L - R - 2 * m - 44 * u - m;
+      const pw = (avail - (cols - 1) * m) / cols;
+      this.layoutRects.hp = this.session.state.tanks.map((_, i) => ({
+        x: L + m + (i % cols) * (pw + m),
+        y: T + m + Math.floor(i / cols) * (ph + 6 * u),
+        w: pw,
+        h: ph,
+      }));
+    }
+    const panelsBottom = Math.max(...this.layoutRects.hp.map((r) => r.y + r.h));
+    for (let p = 0; p < n; p++) {
       const r = this.layoutRects.hp[p];
       this.nameText[p].setFontSize(fs(11)).setPosition(r.x + 8 * u, r.y + 5 * u);
       this.hpText[p].setFontSize(fs(11)).setPosition(r.x + r.w - 8 * u, r.y + 5 * u).setOrigin(1, 0);
@@ -210,7 +220,7 @@ export class HudScene extends Phaser.Scene {
 
     // Top center: round + wind
     const cx = W / 2;
-    const readY = portrait ? T + m + ph + 8 * u : T + m;
+    const readY = duel ? T + m : panelsBottom + 8 * u;
     this.roundText.setFontSize(fs(11)).setPosition(cx, readY);
     this.windText.setFontSize(fs(15)).setPosition(cx, readY + 15 * u);
     this.layoutRects.wind = { x: cx, y: T + m + 40 * u };
@@ -240,7 +250,7 @@ export class HudScene extends Phaser.Scene {
     this.btnConfirm.resize(170 * u, 52 * u, Math.round(20 * u)).setPosition(W / 2 + 95 * u, H - B - m - 26 * u);
     this.btnCancel.resize(150 * u, 52 * u, Math.round(18 * u)).setPosition(W / 2 - 85 * u, H - B - m - 26 * u);
     const hp0 = this.layoutRects.hp[0];
-    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, hp0.y + hp0.h + (portrait ? 26 * u : 6 * u));
+    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, duel ? hp0.y + hp0.h + 6 * u : panelsBottom + 26 * u);
 
     const fw = 96 * u;
     const fireX = W - R - m - fw / 2;
@@ -546,14 +556,17 @@ export class HudScene extends Phaser.Scene {
   }
 
   private onAiThinking(player: number): void {
-    this.callout.setText(`${TEAM_NAMES[player]} — TARGETING…`).setColor(PAL.teamCss[player]).setAlpha(1);
+    this.callout.setText(`${this.session.name(player)} — TARGETING…`).setColor(this.session.colorCss(player)).setAlpha(1);
     this.tweens.killTweensOf(this.callout);
     this.tweens.add({ targets: this.callout, alpha: 0, delay: 900, duration: 500 });
   }
 
   private onTurn(ev: { player: number }): void {
-    const label = this.session.isAi(ev.player) ? `${TEAM_NAMES[ev.player]} — ENEMY TURN` : `${TEAM_NAMES[ev.player]} — YOUR SHOT`;
-    this.callout.setText(label).setColor(PAL.teamCss[ev.player]).setAlpha(1);
+    const ally = this.battle.viewer >= 0 && !areEnemies(this.session.state, ev.player, this.battle.viewer);
+    const label = !this.session.isAi(ev.player)
+      ? `${this.session.name(ev.player)} — YOUR SHOT`
+      : `${this.session.name(ev.player)} — ${ally ? 'ALLY' : 'ENEMY'} TURN`;
+    this.callout.setText(label).setColor(this.session.colorCss(ev.player)).setAlpha(1);
     this.tweens.killTweensOf(this.callout);
     this.tweens.add({ targets: this.callout, alpha: 0, delay: 1300, duration: 700 });
   }
@@ -708,7 +721,7 @@ export class HudScene extends Phaser.Scene {
       const r = this.layoutRects.hp[t.id];
       panel(g, r.x, r.y, r.w, r.h);
       if (t.id === this.battle.displayTurn && s.phase === 'aiming') {
-        g.lineStyle(2, PAL.team[t.id], 1).strokeRoundedRect(r.x, r.y, r.w, r.h, 6);
+        g.lineStyle(2, this.session.color(t.id), 1).strokeRoundedRect(r.x, r.y, r.w, r.h, 6);
       }
       const cls = TANK_CLASSES[t.cls];
       const hidden = !this.battle.canSee(t.id);
@@ -721,14 +734,16 @@ export class HudScene extends Phaser.Scene {
       if (!hidden) g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 7 * u);
       for (let i = 1; i < 10; i++) g.fillStyle(0x0b0d09, 0.6).fillRect(bx + (bw * i) / 10, by, 1, 7 * u);
       // drop the class name if the panel is too narrow for it
-      const full = `${TEAM_NAMES[t.id]} · ${cls.name.toUpperCase()}`;
-      this.nameText[t.id].setText(full);
-      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(TEAM_NAMES[t.id]);
+      const nm = this.session.name(t.id) + (t.id === this.battle.viewer ? ' (YOU)' : '');
+      this.nameText[t.id].setText(`${nm} · ${cls.name.toUpperCase()}`);
+      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(nm);
+      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(this.session.name(t.id));
+      if (!t.alive && !hidden) this.hpText[t.id].setText('DESTROYED');
       this.hpText[t.id].setText(hidden ? 'HIDDEN' : `${Math.max(0, Math.round(hp))} HP${t.parachutes > 0 ? '  ⛉' : ''}`);
     }
 
     const sc = this.battle.displayScores;
-    this.roundText.setText(this.portrait ? `ROUND ${s.round} · ${sc[0]}–${sc[1]}` : `ROUND ${s.round}   ${TEAM_NAMES[0]} ${sc[0]} – ${sc[1]} ${TEAM_NAMES[1]}`);
+    this.roundText.setText(`ROUND ${s.round}   ${this.session.scoreLine(sc)}`);
     const w = s.wind;
     const arrows = w === 0 ? '' : (w > 0 ? '▶' : '◀').repeat(Math.ceil(Math.abs(w) / 3.4));
     this.windText.setText(w === 0 ? 'WIND · CALM' : w > 0 ? `WIND ${Math.abs(w)} ${arrows}` : `${arrows} ${Math.abs(w)} WIND`);

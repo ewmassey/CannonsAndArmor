@@ -18,8 +18,9 @@ export const PAL = {
   track: 0x232523,
   wheel: 0x55595a,
   shell: 0xe3dcbc,
-  team: [0x58a6ff, 0xff9f43] as const,
-  teamCss: ['#58a6ff', '#ff9f43'] as const,
+  /** Tank accent colours: blue, orange, cyan, red, yellow, magenta (colour-blind-friendly pairs). */
+  team: [0x58a6ff, 0xff9f43, 0x5ee0e6, 0xff5f56, 0xf2d14b, 0xe07be0] as const,
+  teamCss: ['#58a6ff', '#ff9f43', '#5ee0e6', '#ff5f56', '#f2d14b', '#e07be0'] as const,
   hudPanel: 0x151913,
   hudPanelAlpha: 0.78,
   hudLine: 0x8a9a6a,
@@ -31,7 +32,7 @@ export const PAL = {
   hpGood: 0x9bbf5a,
 };
 
-export const TEAM_NAMES = ['ALPHA', 'BRAVO'] as const;
+export const TEAM_NAMES = ['ALPHA', 'BRAVO', 'CHARLIE', 'DELTA'] as const;
 
 export const FONT_HEAD = 'Impact, "Haettenschweiler", "Arial Narrow Bold", "Arial Black", sans-serif';
 export const FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';

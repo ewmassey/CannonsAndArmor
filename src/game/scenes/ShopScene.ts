@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
-import { SHOP, SHOP_BY_ID, ShopItem, TANK_CLASSES, costFor, planShop } from '../../sim';
+import { SHOP, SHOP_BY_ID, ShopItem, TANK_CLASSES, areEnemies, costFor, planShop } from '../../sim';
 import { Session } from '../session';
 import { sfx } from '../sfx';
-import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES } from '../style';
+import { DPR, FONT_HEAD, FONT_MONO, PAL } from '../style';
 import { Button, panel } from '../ui';
 import { textScale } from '../profile';
 
@@ -42,8 +42,8 @@ export class ShopScene extends Phaser.Scene {
     this.human = this.session.ai.findIndex((a) => a == null);
     if (this.human < 0) this.human = 0;
 
-    // AI players shop right away (their purchases are shown as intel).
-    const bought: string[] = [];
+    // AI players shop right away; enemies' purchases are shown as intel.
+    const lines: string[] = [];
     this.session.ai.forEach((diff, player) => {
       if (!diff) return;
       const counts = new Map<string, number>();
@@ -51,9 +51,12 @@ export class ShopScene extends Phaser.Scene {
         if (c.t === 'buy') counts.set(SHOP_BY_ID[c.item].short, (counts.get(SHOP_BY_ID[c.item].short) ?? 0) + 1);
         if (c.t !== 'ready') this.session.send(c);
       }
-      for (const [name, n] of counts) bought.push(n > 1 ? `${name}×${n}` : name);
+      const bought = [...counts].map(([name, n]) => (n > 1 ? `${name}×${n}` : name));
+      const ally = !areEnemies(this.session.state, player, this.human);
+      const cls = TANK_CLASSES[this.session.state.setup.classes[player]].name.toUpperCase();
+      lines.push(`${ally ? 'ALLY ' : ''}${this.session.name(player)} (${cls}): ${bought.length ? bought.join(' · ') : 'NOTHING'}`);
     });
-    this.aiSummary = bought.length ? bought.join(' · ') : 'NOTHING';
+    this.aiSummary = lines.join('\n');
 
     this.build();
     this.scale.on('resize', this.build, this);
@@ -122,7 +125,6 @@ export class ShopScene extends Phaser.Scene {
     const u = DPR * Math.max(0.8, Math.min(1.35, Math.min(W, H) / DPR / 400)) * Math.min(1.12, textScale());
     const s = this.session.state;
     const me = s.players[this.human];
-    const foe = 1 - this.human;
 
     add(this.add.rectangle(0, 0, W, H, 0x0b0d09, 0.97).setOrigin(0).setInteractive()).on('pointerdown', () => this.hideTip());
     const pw = Math.min(W - 24 * u, 680 * u);
@@ -134,7 +136,7 @@ export class ShopScene extends Phaser.Scene {
 
     text(px, top, `ARMORY · ROUND ${s.round}`, 24, PAL.hudText, FONT_HEAD);
     text(px + pw, top, `₵ ${me.credits}`, 26, PAL.amber, FONT_HEAD).setOrigin(1, 0);
-    const intel = text(px, top + 34 * u, `${TEAM_NAMES[foe]} (${TANK_CLASSES[s.setup.classes[foe]].name.toUpperCase()}) BOUGHT: ${this.aiSummary}`, 13, PAL.hudDim).setWordWrapWidth(pw);
+    const intel = text(px, top + 34 * u, this.aiSummary, 12, PAL.hudDim).setWordWrapWidth(pw);
     const narrow = pw < 600 * u;
 
     // tabs

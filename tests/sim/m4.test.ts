@@ -50,7 +50,6 @@ describe('three and four tanks', () => {
   it('a free-for-all round lasts until one tank is left', () => {
     const s = start(['bulwark', 'jackal', 'longbow', 'hornet']);
     const kill = (id: number) => {
-      const me = s.tanks[s.turn];
       const v = s.tanks[id];
       v.hp = 1;
       v.shield = null;

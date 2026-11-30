@@ -9,6 +9,16 @@ import { makeRidges } from '../textures';
 import { isMuted, setMuted, unlockAudio } from '../sfx';
 
 
+type Mode = '1v1' | 'ffa3' | 'ffa4' | '2v2';
+const MODES: Mode[] = ['1v1', 'ffa3', 'ffa4', '2v2'];
+const MODE_INFO: Record<Mode, { label: string; tanks: number; teams?: number[]; foes: string }> = {
+  '1v1': { label: '1 VS 1', tanks: 2, foes: 'ENEMY AI · BRAVO' },
+  ffa3: { label: 'FREE-FOR-ALL · 3', tanks: 3, foes: '2 ENEMY AI' },
+  ffa4: { label: 'FREE-FOR-ALL · 4', tanks: 4, foes: '3 ENEMY AI' },
+  // you + AI ally (CHARLIE) vs BRAVO + DELTA
+  '2v2': { label: '2 VS 2 (AI ALLY)', tanks: 4, teams: [0, 1, 0, 1], foes: '2 ENEMY AI' },
+};
+
 const HOW_TO = [
   'You command ALPHA (blue) against the AI (orange). Win 2 rounds.',
   '',
@@ -26,6 +36,7 @@ export class MenuScene extends Phaser.Scene {
   private classes: [TankClassId, TankClassId] = ['bulwark', 'jackal'];
   private difficulty: Difficulty = 'regular';
   private map: MapId | 'random' = 'random';
+  private mode: Mode = '1v1';
   private settings?: Phaser.GameObjects.Container;
   private objs: Phaser.GameObjects.GameObject[] = [];
   private help?: Phaser.GameObjects.Container;
@@ -40,6 +51,8 @@ export class MenuScene extends Phaser.Scene {
     try {
       const d = localStorage.getItem('cna:difficulty') as Difficulty | null;
       if (d && DIFFICULTIES.includes(d)) this.difficulty = d;
+      const md = localStorage.getItem('cna:mode') as Mode | null;
+      if (md && MODES.includes(md)) this.mode = md;
       const m = localStorage.getItem('cna:map') as MapId | 'random' | null;
       if (m && (m === 'random' || MAP_ORDER.includes(m))) this.map = m;
     } catch {
@@ -102,7 +115,7 @@ export class MenuScene extends Phaser.Scene {
       const x = W / 2 + (p === 0 ? -colGap : colGap);
       add(
         this.add
-          .text(x, rowY - 40 * u, p === 0 ? `YOU · ${TEAM_NAMES[p]}` : `ENEMY AI · ${TEAM_NAMES[p]}`, {
+          .text(x, rowY - 40 * u, p === 0 ? `YOU · ${TEAM_NAMES[p]}` : this.mode === '1v1' ? `ENEMY AI · ${TEAM_NAMES[p]}` : MODE_INFO[this.mode].foes, {
             fontFamily: FONT_MONO,
             fontSize: `${Math.round(13 * u)}px`,
             color: PAL.teamCss[p],
@@ -110,13 +123,15 @@ export class MenuScene extends Phaser.Scene {
           .setOrigin(0.5),
       );
       const cls = TANK_CLASSES[this.classes[p]];
+      const randomFoes = p === 1 && this.mode !== '1v1';
       const btn = add(
         new Button(this, x, rowY, {
           w: colW,
           h: 46 * u,
-          label: `◀  ${cls.name.toUpperCase()}  ▶`,
+          label: randomFoes ? 'RANDOM' : `◀  ${cls.name.toUpperCase()}  ▶`,
           size: Math.round(19 * u),
           onClick: () => {
+            if (randomFoes) return;
             const i = CLASS_ORDER.indexOf(this.classes[p]);
             this.classes[p] = CLASS_ORDER[(i + 1) % CLASS_ORDER.length];
             this.build();
@@ -126,10 +141,13 @@ export class MenuScene extends Phaser.Scene {
       const flip = p === 1;
       const k = 1.6 * u;
       const ty = rowY + 56 * u;
-      add(this.add.image(x, ty - 17 * k, cls.id === 'longbow' ? 'barrel_long' : 'barrel').setOrigin(0, 0.5).setScale(k).setRotation(flip ? -Math.PI + 0.5 : -0.5));
+      if (randomFoes) {
+        add(this.add.text(x, ty + 2 * k, '?  ?  ?', { fontFamily: FONT_HEAD, fontSize: `${Math.round(26 * u)}px`, color: PAL.hudDim }).setOrigin(0.5, 1));
+      }
+      if (!randomFoes) add(this.add.image(x, ty - 17 * k, cls.id === 'longbow' ? 'barrel_long' : 'barrel').setOrigin(0, 0.5).setScale(k).setRotation(flip ? -Math.PI + 0.5 : -0.5));
       const tint = p === 0 ? camoById(profile().camo).tint : 0xffffff;
-      add(this.add.image(x - (flip ? -1 : 1) * k, ty - 12 * k, `turret_${cls.id}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip).setTint(tint));
-      add(this.add.image(x, ty, `hull_${cls.id}_${p}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip).setTint(tint));
+      if (!randomFoes) add(this.add.image(x - (flip ? -1 : 1) * k, ty - 12 * k, `turret_${cls.id}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip).setTint(tint));
+      if (!randomFoes) add(this.add.image(x, ty, `hull_${cls.id}_${p}`).setOrigin(0.5, 1).setScale(k).setFlipX(flip).setTint(tint));
       if (p === 0) {
         const camo = camoById(profile().camo);
         const next = CAMOS.find((c) => c.unlock > profile().stats.wins);
@@ -184,7 +202,7 @@ export class MenuScene extends Phaser.Scene {
       }
       add(
         this.add
-          .text(x, btn.y + 80 * u, `${cls.role.toUpperCase()} · HP ${cls.hp}`, {
+          .text(x, btn.y + 80 * u, randomFoes ? 'MYSTERY TANKS' : `${cls.role.toUpperCase()} · HP ${cls.hp}`, {
             fontFamily: FONT_MONO,
             fontSize: `${Math.round(11 * u)}px`,
             color: PAL.hudDim,
@@ -213,7 +231,26 @@ export class MenuScene extends Phaser.Scene {
         },
       }),
     );
-    const deployY = portrait ? Math.max(H * 0.66, rowY + 250 * u) : Math.max(H * 0.74, rowY + 180 * u);
+    add(
+      new Button(this, W / 2, portrait ? rowY + 228 * u : rowY, {
+        w: portrait ? Math.min(300 * u, W - 40 * u) : Math.min(190 * u, colGap * 2 - 180 * u),
+        h: portrait ? 42 * u : 46 * u,
+        label: `MODE: ${MODE_INFO[this.mode].label}`,
+        size: Math.round((portrait ? 15 : 12) * u),
+        font: FONT_MONO,
+        stroke: PAL.amberHex,
+        onClick: () => {
+          this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
+          try {
+            localStorage.setItem('cna:mode', this.mode);
+          } catch {
+            /* no storage */
+          }
+          this.build();
+        },
+      }),
+    );
+    const deployY = portrait ? Math.max(H * 0.7, rowY + 300 * u) : Math.max(H * 0.74, rowY + 180 * u);
     add(
       new Button(this, W / 2, deployY, {
         w: 240 * u,
@@ -353,9 +390,12 @@ export class MenuScene extends Phaser.Scene {
 
   private start(): void {
     unlockAudio();
+    const info = MODE_INFO[this.mode];
+    const pick = () => CLASS_ORDER[Math.floor(Math.random() * CLASS_ORDER.length)];
+    const classes: TankClassId[] = [this.classes[0], ...Array.from({ length: info.tanks - 1 }, (_, i) => (this.mode === '1v1' && i === 0 ? this.classes[1] : pick()))];
     const session = new Session(
-      { seed: (Math.random() * 2 ** 32) >>> 0, classes: [...this.classes] as [TankClassId, TankClassId], map: this.map },
-      [null, this.difficulty],
+      { seed: (Math.random() * 2 ** 32) >>> 0, classes, teams: info.teams, map: this.map },
+      classes.map((_, i) => (i === 0 ? null : this.difficulty)),
     );
     this.registry.set('session', session);
     this.scene.start('Battle');

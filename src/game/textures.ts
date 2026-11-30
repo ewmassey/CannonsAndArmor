@@ -128,7 +128,7 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.generateTexture(key, w, h);
   };
 
-  for (const team of [0, 1]) {
+  for (const team of [0, 1, 2, 3, 4, 5]) {
     gen(`hull_bulwark_${team}`, 48, 20, () => hullBulwark(g, team));
     gen(`hull_jackal_${team}`, 44, 18, () => hullJackal(g, team));
     gen(`hull_longbow_${team}`, 48, 20, () => hullLongbow(g, team));
