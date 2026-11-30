@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
-import { AMMO, AMMO_ORDER, AmmoId, DRONES, DRONE_KINDS, DroneKind, SHIELDS, SHIELD_ORDER, TANK_CLASSES, clampAngle, clampPower } from '../../sim';
+import { AMMO, AMMO_ORDER, areEnemies, AmmoId, DRONES, DRONE_KINDS, DroneKind, SHIELDS, SHIELD_ORDER, TANK_CLASSES, clampAngle, clampPower } from '../../sim';
 import { Session } from '../session';
 import { sfx, unlockAudio } from '../sfx';
-import { DPR, FONT_HEAD, FONT_MONO, PAL, TEAM_NAMES, safeInsets } from '../style';
+import { DPR, FONT_HEAD, FONT_MONO, PAL, safeInsets } from '../style';
 import { Button, panel } from '../ui';
 import { textScale } from '../profile';
 import type { BattleScene } from './BattleScene';
@@ -50,8 +50,9 @@ export class HudScene extends Phaser.Scene {
   private btnCancel!: Button;
   private scanUntil = 0;
   private killcam = false;
-  private portrait = false;
-  private chips = { cw: 0, ch: 0, y: 0, right: 0, gap: 0 };
+  private chips = { cw: 0, ch: 0, y: 0, right: 0, gap: 0, left: 0 };
+  private stacked = false;
+  private pwrText!: Phaser.GameObjects.Text;
 
   private btnLeft!: Button;
   private btnRight!: Button;
@@ -97,14 +98,15 @@ export class HudScene extends Phaser.Scene {
     this.gfx = this.add.graphics();
     const txt = (size: number, color = PAL.hudText, font = FONT_MONO) =>
       this.add.text(0, 0, '', { fontFamily: font, fontSize: `${size}px`, color });
-    for (const p of [0, 1]) {
-      this.nameText.push(txt(12, PAL.teamCss[p]));
+    for (const t of this.session.state.tanks) {
+      this.nameText.push(txt(12, this.session.colorCss(t.id)));
       this.hpText.push(txt(12));
     }
     this.roundText = txt(12, PAL.hudDim).setOrigin(0.5, 0);
     this.windText = txt(16, PAL.amber).setOrigin(0.5, 0);
     this.callout = txt(22, PAL.hudText, FONT_HEAD).setOrigin(0.5).setAlpha(0).setStroke('#0d0f0b', 6);
     this.aimText = txt(14).setOrigin(0.5);
+    this.pwrText = txt(14).setOrigin(0.5).setVisible(false);
     this.fuelText = txt(11, PAL.hudDim);
     this.creditsText = txt(14, PAL.amber).setStroke('#0d0f0b', 4);
     this.btnShield = new Button(this, 0, 0, { w: 10, h: 10, label: 'SHIELD', font: FONT_MONO, onClick: () => this.useShield() });
@@ -188,20 +190,32 @@ export class HudScene extends Phaser.Scene {
     const m = 10 * u;
     const fs = (px: number) => `${Math.round(px * u)}px`;
 
-    // Top: HP panels (portrait: they share the full width and the readouts go underneath)
-    this.portrait = portrait;
-    const pw = portrait ? (W - L - R - 3 * m - 44 * u) / 2 : Math.min(210 * u, (W - L - R) / 2 - 70 * u);
+    // Top: one HP panel per tank. Classic duel (landscape): panels at the corners with the
+    // readouts between them; otherwise the panels share the top (2 per row in portrait with
+    // 3-4 tanks) and the readouts sit underneath.
+    const n = this.session.state.tanks.length;
     const ph = 42 * u;
-    this.layoutRects.hp = portrait
-      ? [
-          { x: L + m, y: T + m, w: pw, h: ph },
-          { x: L + 2 * m + pw, y: T + m, w: pw, h: ph },
-        ]
-      : [
-          { x: L + m, y: T + m, w: pw, h: ph },
-          { x: W - R - m - pw - 44 * u, y: T + m, w: pw, h: ph },
-        ];
-    for (const p of [0, 1]) {
+    const duelPw = Math.min(210 * u, (W - L - R) / 2 - 70 * u);
+    const duel = n === 2 && !portrait && W - L - R > 2 * duelPw + 44 * u + 2 * m + 330 * u;
+    if (duel) {
+      const pw = Math.min(210 * u, (W - L - R) / 2 - 70 * u);
+      this.layoutRects.hp = [
+        { x: L + m, y: T + m, w: pw, h: ph },
+        { x: W - R - m - pw - 44 * u, y: T + m, w: pw, h: ph },
+      ];
+    } else {
+      const cols = portrait ? 2 : n;
+      const avail = W - L - R - 2 * m - 44 * u - m;
+      const pw = (avail - (cols - 1) * m) / cols;
+      this.layoutRects.hp = this.session.state.tanks.map((_, i) => ({
+        x: L + m + (i % cols) * (pw + m),
+        y: T + m + Math.floor(i / cols) * (ph + 6 * u),
+        w: pw,
+        h: ph,
+      }));
+    }
+    const panelsBottom = Math.max(...this.layoutRects.hp.map((r) => r.y + r.h));
+    for (let p = 0; p < n; p++) {
       const r = this.layoutRects.hp[p];
       this.nameText[p].setFontSize(fs(11)).setPosition(r.x + 8 * u, r.y + 5 * u);
       this.hpText[p].setFontSize(fs(11)).setPosition(r.x + r.w - 8 * u, r.y + 5 * u).setOrigin(1, 0);
@@ -210,21 +224,30 @@ export class HudScene extends Phaser.Scene {
 
     // Top center: round + wind
     const cx = W / 2;
-    const readY = portrait ? T + m + ph + 8 * u : T + m;
+    const readY = duel ? T + m : panelsBottom + 8 * u;
     this.roundText.setFontSize(fs(11)).setPosition(cx, readY);
     this.windText.setFontSize(fs(15)).setPosition(cx, readY + 15 * u);
     this.layoutRects.wind = { x: cx, y: T + m + 40 * u };
     this.callout.setFontSize(fs(24)).setPosition(cx, H * (portrait ? 0.24 : 0.3));
 
-    // Bottom controls
+    // Bottom controls. Wide screens: drive | angle/power | FIRE side by side. Narrow (portrait
+    // phones, or Large Text): stacked rows so nothing overlaps.
     const bh = 54 * u;
     const by = H - B - m - bh / 2;
     const mw = 62 * u;
+    const nb = 38 * u;
+    const fw = 96 * u;
+    const needed = 2 * mw + 8 * u + 24 * u + nb * 3.9 + 12 * u + fw + 2 * m;
+    const stacked = (this.stacked = W - L - R < needed);
     this.btnLeft.resize(mw, bh, Math.round(22 * u)).setPosition(L + m + mw / 2, by);
     this.btnRight.resize(mw, bh, Math.round(22 * u)).setPosition(L + m + mw * 1.5 + 8 * u, by);
-    this.layoutRects.fuel = { x: L + m, y: by - bh / 2 - 22 * u, w: mw * 2 + 8 * u, h: 8 * u };
-    this.fuelText.setFontSize(fs(10)).setPosition(L + m, by - bh / 2 - 38 * u);
-    const iy = by - bh / 2 - 66 * u;
+    // in stacked mode the angle/power row sits above the bottom row
+    const nudgeRowY = by - bh / 2 - 10 * u - nb / 2;
+    const above = stacked ? nudgeRowY - nb / 2 - 6 * u : by - bh / 2;
+    this.layoutRects.fuel = { x: L + m, y: above - 22 * u, w: mw * 2 + 8 * u, h: 8 * u };
+    this.fuelText.setFontSize(fs(10)).setPosition(L + m, above - 38 * u);
+    // stacked: leave room for a second row of ammo buttons under the action grid
+    const iy = above - 66 * u - (stacked ? 32 * u + 6 * u : 0);
     // action grid: 3 columns x 3 rows, filled bottom-up with whatever gear you own
     this.actionSlots = [];
     const aw = mw * 0.92;
@@ -240,31 +263,43 @@ export class HudScene extends Phaser.Scene {
     this.btnConfirm.resize(170 * u, 52 * u, Math.round(20 * u)).setPosition(W / 2 + 95 * u, H - B - m - 26 * u);
     this.btnCancel.resize(150 * u, 52 * u, Math.round(18 * u)).setPosition(W / 2 - 85 * u, H - B - m - 26 * u);
     const hp0 = this.layoutRects.hp[0];
-    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, hp0.y + hp0.h + (portrait ? 26 * u : 6 * u));
+    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, duel ? hp0.y + hp0.h + 6 * u : panelsBottom + 26 * u);
 
-    const fw = 96 * u;
     const fireX = W - R - m - fw / 2;
     this.btnFire.resize(fw, bh * 1.15, Math.round(24 * u)).setPosition(fireX, by - bh * 0.075);
 
-    // Nudges: two columns (angle, power) left of FIRE
-    const nb = 38 * u;
-    const ncol0 = fireX - fw / 2 - 12 * u - nb * 3.4;
-    const ncol1 = fireX - fw / 2 - 12 * u - nb * 0.5;
-    const rowA = by - nb * 0.55;
-    const rowB = by + nb * 0.55;
-    // angle: −  [readout]  +   ; power: −  [readout]  +
-    this.nudges[0].resize(nb, nb, Math.round(18 * u)).setPosition(ncol0, rowA);
-    this.nudges[1].resize(nb, nb, Math.round(18 * u)).setPosition(ncol1, rowA);
-    this.nudges[2].resize(nb, nb, Math.round(18 * u)).setPosition(ncol0, rowB);
-    this.nudges[3].resize(nb, nb, Math.round(18 * u)).setPosition(ncol1, rowB);
-    this.aimText.setFontSize(fs(13)).setPosition((ncol0 + ncol1) / 2, by).setLineSpacing(nb * 0.45);
-
-    // Ammo chips above FIRE
-    const cw = Math.min(84 * u, (W - L - R - 2 * m - 180 * u) / AMMO_ORDER.length - 6 * u);
     const ch = 32 * u;
-    const chipsY = by - bh / 2 - nb * 0.6 - ch / 2 - 14 * u;
-    this.chips = { cw, ch, y: chipsY, right: W - R - m, gap: 6 * u };
-    for (const a of AMMO_ORDER) this.ammoBtns[a]!.resize(cw, ch, Math.round(12 * u)).setPosition(-1000, -1000);
+    if (stacked) {
+      // one full-width row: [−] ANG [+]   [−] PWR [+]
+      const half = (W - L - R - 2 * m) / 2;
+      const g0 = L + m;
+      const g1 = L + m + half;
+      this.nudges[0].resize(nb, nb, Math.round(18 * u)).setPosition(g0 + nb / 2, nudgeRowY);
+      this.nudges[1].resize(nb, nb, Math.round(18 * u)).setPosition(g0 + half - nb / 2 - 4 * u, nudgeRowY);
+      this.nudges[2].resize(nb, nb, Math.round(18 * u)).setPosition(g1 + nb / 2 + 4 * u, nudgeRowY);
+      this.nudges[3].resize(nb, nb, Math.round(18 * u)).setPosition(g1 + half - nb / 2, nudgeRowY);
+      this.aimText.setFontSize(fs(13)).setPosition(g0 + half / 2, nudgeRowY).setLineSpacing(0);
+      this.pwrText.setVisible(true).setFontSize(fs(13)).setPosition(g1 + half / 2 + 2 * u, nudgeRowY);
+      // ammo chips share the row with the fuel gauge, right of it
+      const left = L + m + 2 * mw + 8 * u + 10 * u;
+      this.chips = { cw: 84 * u, ch, y: above - 22 * u, right: W - R - m, gap: 6 * u, left };
+    } else {
+      // Nudges: two columns (angle, power) left of FIRE
+      const ncol0 = fireX - fw / 2 - 12 * u - nb * 3.4;
+      const ncol1 = fireX - fw / 2 - 12 * u - nb * 0.5;
+      const rowB = by + bh / 2 - nb / 2;
+      const rowA = rowB - nb - 6 * u;
+      this.nudges[0].resize(nb, nb, Math.round(18 * u)).setPosition(ncol0, rowA);
+      this.nudges[1].resize(nb, nb, Math.round(18 * u)).setPosition(ncol1, rowA);
+      this.nudges[2].resize(nb, nb, Math.round(18 * u)).setPosition(ncol0, rowB);
+      this.nudges[3].resize(nb, nb, Math.round(18 * u)).setPosition(ncol1, rowB);
+      this.aimText.setFontSize(fs(13)).setPosition((ncol0 + ncol1) / 2, (rowA + rowB) / 2).setLineSpacing(nb * 0.45);
+      this.pwrText.setVisible(false);
+      // Ammo chips above FIRE
+      const chipsY = by + bh / 2 - 2 * nb - 6 * u - ch / 2 - 12 * u;
+      this.chips = { cw: 84 * u, ch, y: chipsY, right: W - R - m, gap: 6 * u, left: L + m + 3 * (mw * 0.92 + 6 * u) + 10 * u };
+    }
+    for (const a of AMMO_ORDER) this.ammoBtns[a]!.resize(84 * u, ch, Math.round(12 * u)).setPosition(-1000, -1000);
   }
 
   // -------------------------------------------------------------------------------------
@@ -475,6 +510,7 @@ export class HudScene extends Phaser.Scene {
     for (const b of [this.btnLeft, this.btnRight, this.btnFire, ...this.nudges]) b.setVisible(normal);
     for (const a of AMMO_ORDER) if (!normal) this.ammoBtns[a]!.setVisible(false);
     this.aimText.setVisible(normal);
+    this.pwrText.setVisible(normal && this.stacked);
     this.fuelText.setVisible(normal);
     this.fxText.setText('');
     this.batteryLbl.setVisible(false);
@@ -528,6 +564,7 @@ export class HudScene extends Phaser.Scene {
       for (const a of AMMO_ORDER) this.ammoBtns[a]!.setVisible(false);
       for (const b of [this.btnShield, this.btnFuel, this.btnScan, this.btnDrone, this.btnJammer, this.btnStrike, this.btnRod]) b.setVisible(false);
       this.aimText.setVisible(false);
+      this.pwrText.setVisible(false);
       this.fuelText.setVisible(false);
       return;
     }
@@ -546,14 +583,17 @@ export class HudScene extends Phaser.Scene {
   }
 
   private onAiThinking(player: number): void {
-    this.callout.setText(`${TEAM_NAMES[player]} — TARGETING…`).setColor(PAL.teamCss[player]).setAlpha(1);
+    this.callout.setText(`${this.session.name(player)} — TARGETING…`).setColor(this.session.colorCss(player)).setAlpha(1);
     this.tweens.killTweensOf(this.callout);
     this.tweens.add({ targets: this.callout, alpha: 0, delay: 900, duration: 500 });
   }
 
   private onTurn(ev: { player: number }): void {
-    const label = this.session.isAi(ev.player) ? `${TEAM_NAMES[ev.player]} — ENEMY TURN` : `${TEAM_NAMES[ev.player]} — YOUR SHOT`;
-    this.callout.setText(label).setColor(PAL.teamCss[ev.player]).setAlpha(1);
+    const ally = this.battle.viewer >= 0 && !areEnemies(this.session.state, ev.player, this.battle.viewer);
+    const label = !this.session.isAi(ev.player)
+      ? `${this.session.name(ev.player)} — YOUR SHOT`
+      : `${this.session.name(ev.player)} — ${ally ? 'ALLY' : 'ENEMY'} TURN`;
+    this.callout.setText(label).setColor(this.session.colorCss(ev.player)).setAlpha(1);
     this.tweens.killTweensOf(this.callout);
     this.tweens.add({ targets: this.callout, alpha: 0, delay: 1300, duration: 700 });
   }
@@ -629,6 +669,14 @@ export class HudScene extends Phaser.Scene {
     // only show ammo you actually have
     const owned = AMMO_ORDER.filter((a) => cur.ammo[a] > 0);
     const c = this.chips;
+    // chips shrink to fit however many ammo types you own
+    const span = c.right - c.left;
+    let perRow = Math.max(1, owned.length);
+    let cw = Math.min(c.cw, span / perRow - c.gap);
+    if (cw < 62 * this.u && owned.length > 3) {
+      perRow = Math.ceil(owned.length / 2);
+      cw = Math.min(c.cw, span / perRow - c.gap);
+    }
     for (const a of AMMO_ORDER) {
       const b = this.ammoBtns[a]!;
       const i = owned.indexOf(a);
@@ -637,7 +685,13 @@ export class HudScene extends Phaser.Scene {
         continue;
       }
       const left = cur.ammo[a];
-      b.setVisible(true).setPosition(c.right - c.cw / 2 - (owned.length - 1 - i) * (c.cw + c.gap), c.y);
+      if (Math.abs(b.width - cw) > 0.5) b.resize(cw, c.ch, Math.round(Math.min(12 * this.u, cw / 5.2)));
+      // fill from the right; a second row (if needed) sits above the first
+      const row = Math.floor(i / perRow);
+      const inRow = Math.min(perRow, owned.length - row * perRow);
+      const col = i - row * perRow;
+      const rows = Math.ceil(owned.length / perRow);
+      b.setVisible(true).setPosition(c.right - cw / 2 - (inRow - 1 - col) * (cw + c.gap), c.y - (rows - 1 - row) * (c.ch + 6 * this.u));
       b.setLabel(`${AMMO[a].short} ${left === Infinity ? '∞' : left}`);
       b.setEnabled(act && left > 0);
       b.setActive(cur.ammoSel === a);
@@ -708,7 +762,7 @@ export class HudScene extends Phaser.Scene {
       const r = this.layoutRects.hp[t.id];
       panel(g, r.x, r.y, r.w, r.h);
       if (t.id === this.battle.displayTurn && s.phase === 'aiming') {
-        g.lineStyle(2, PAL.team[t.id], 1).strokeRoundedRect(r.x, r.y, r.w, r.h, 6);
+        g.lineStyle(2, this.session.color(t.id), 1).strokeRoundedRect(r.x, r.y, r.w, r.h, 6);
       }
       const cls = TANK_CLASSES[t.cls];
       const hidden = !this.battle.canSee(t.id);
@@ -721,21 +775,28 @@ export class HudScene extends Phaser.Scene {
       if (!hidden) g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 7 * u);
       for (let i = 1; i < 10; i++) g.fillStyle(0x0b0d09, 0.6).fillRect(bx + (bw * i) / 10, by, 1, 7 * u);
       // drop the class name if the panel is too narrow for it
-      const full = `${TEAM_NAMES[t.id]} · ${cls.name.toUpperCase()}`;
-      this.nameText[t.id].setText(full);
-      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(TEAM_NAMES[t.id]);
+      const nm = this.session.name(t.id) + (t.id === this.battle.viewer ? ' (YOU)' : '');
+      this.nameText[t.id].setText(`${nm} · ${cls.name.toUpperCase()}`);
+      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(nm);
+      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(this.session.name(t.id));
+      if (!t.alive && !hidden) this.hpText[t.id].setText('DESTROYED');
       this.hpText[t.id].setText(hidden ? 'HIDDEN' : `${Math.max(0, Math.round(hp))} HP${t.parachutes > 0 ? '  ⛉' : ''}`);
     }
 
     const sc = this.battle.displayScores;
-    this.roundText.setText(this.portrait ? `ROUND ${s.round} · ${sc[0]}–${sc[1]}` : `ROUND ${s.round}   ${TEAM_NAMES[0]} ${sc[0]} – ${sc[1]} ${TEAM_NAMES[1]}`);
+    this.roundText.setText(`ROUND ${s.round}   ${this.session.scoreLine(sc)}`);
     const w = s.wind;
     const arrows = w === 0 ? '' : (w > 0 ? '▶' : '◀').repeat(Math.ceil(Math.abs(w) / 3.4));
     this.windText.setText(w === 0 ? 'WIND · CALM' : w > 0 ? `WIND ${Math.abs(w)} ${arrows}` : `${arrows} ${Math.abs(w)} WIND`);
 
     const { angle, power } = this.session.aim;
     const elev = angle <= 90 ? angle : 180 - angle;
-    this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◀' : '▶'}\nPWR ${String(power).padStart(3, ' ')}`);
+    if (this.stacked) {
+      this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◀' : '▶'}`);
+      this.pwrText.setText(`PWR ${String(power).padStart(3, ' ')}`);
+    } else {
+      this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◀' : '▶'}\nPWR ${String(power).padStart(3, ' ')}`);
+    }
 
     // fuel gauge
     const fr = this.layoutRects.fuel;

@@ -3,6 +3,7 @@ import { inSight } from './fog';
 import { DroneState, droneStep, isVisible, startDrone } from './fog';
 import { surfaceY } from './terrain';
 import { directHit, distToTank, hitGeometry } from './damage';
+import { areEnemies } from './match';
 import type { Command, MatchState } from './match';
 import { simulateShot } from './projectile';
 import { Rng } from './rng';
@@ -47,8 +48,11 @@ export interface ShotPlan {
 /** Best (angle, power) for `shooter` to hit `target`, searched with the real ballistics. */
 export function findShot(s: MatchState, shooter: Tank, target: Tank): ShotPlan {
   const cls = TANK_CLASSES[shooter.cls];
-  // The AI only "sees" its belief about the target (a ghost under fog), never the real hidden tank.
-  const tanks = s.tanks.map((t) => (t.id === shooter.id ? shooter : t.id === target.id ? target : t));
+  // The AI only "sees" its belief about the target (a ghost under fog), never real hidden tanks.
+  const tanks = s.tanks.map((t) =>
+    t.id === shooter.id ? shooter : t.id === target.id ? target : isVisible(s, shooter.id, t) ? t : { ...t, alive: false },
+  );
+  const mates = s.tanks.filter((t) => t.alive && t.id !== shooter.id && !areEnemies(s, t.id, shooter.id));
   const towards = target.x >= shooter.x ? 1 : -1;
   // Lower is better: distance from the target, with direct hits ranked by expected damage
   // (so a skilled gunner prefers roof and rear hits, and avoids ricochets).
@@ -61,8 +65,10 @@ export function findShot(s: MatchState, shooter: Tank, target: Tank): ShotPlan {
       return hit.ricochet ? 30 : -hit.damage / 4;
     }
     let miss = distToTank(target, r.impact.x, r.impact.y);
-    // don't blow yourself up
+    // don't blow yourself (or a teammate) up
     if (distToTank(shooter, r.impact.x, r.impact.y) < 70) miss += 400;
+    if (r.impact.tankId !== null && mates.some((m) => m.id === r.impact!.tankId)) miss += 600;
+    for (const m of mates) if (distToTank(m, r.impact.x, r.impact.y) < 60) miss += 300;
     return miss;
   };
   const toAbs = (elev: number, dir: number) => clampAngle(shooter.cls, dir === 1 ? elev : 180 - elev);
@@ -131,17 +137,32 @@ const CERTAINTY_ERROR: Record<Certainty, number> = { visible: 1, lastSeen: 1.3, 
  * is visible, otherwise a ghost at the last sighting, the radar blip, or a guess at the far side.
  */
 export function believedTarget(s: MatchState, me: Tank): { tank: Tank; certainty: Certainty } {
-  const real = s.tanks.find((t) => t.id !== me.id && t.alive) ?? s.tanks[1 - me.id];
+  const enemies = s.tanks.filter((t) => t.alive && areEnemies(s, me.id, t.id));
+  if (!enemies.length) return { tank: s.tanks.find((t) => t.id !== me.id) ?? me, certainty: 'guess' };
+  const rank: Record<Certainty, number> = { visible: 0, lastSeen: 1, radar: 2, guess: 3 };
+  let best: { tank: Tank; certainty: Certainty; score: number } | null = null;
+  for (const real of enemies) {
+    const b = beliefAbout(s, me, real);
+    // prefer what we know best, then the closest, then the most damaged
+    const score = rank[b.certainty] * 10000 + Math.abs(b.tank.x - me.x) + (isVisible(s, me.id, real) ? real.hp * 2 : 0);
+    if (!best || score < best.score) best = { ...b, score };
+  }
+  return { tank: best!.tank, certainty: best!.certainty };
+}
+
+/** What `me` knows about one enemy tank under fog of war. */
+function beliefAbout(s: MatchState, me: Tank, real: Tank): { tank: Tank; certainty: Certainty } {
   if (isVisible(s, me.id, real)) return { tank: real, certainty: 'visible' };
   const intel = s.intel[me.id][real.id];
   const ghost = (x: number, y: number | null): Tank => {
     const gx = Math.max(40, Math.min(WORLD_W - 40, x));
     return { ...real, x: gx, y: y ?? restingY(s.terrain, gx, 0), shield: null, ammo: { ...real.ammo }, items: { ...real.items } };
   };
-  if (intel.lastSeen && s.turnNumber - intel.lastSeen.turn <= 4) return { tank: ghost(intel.lastSeen.x, intel.lastSeen.y), certainty: 'lastSeen' };
+  if (intel.lastSeen && s.turnNumber - intel.lastSeen.turn <= 2 * s.tanks.length) return { tank: ghost(intel.lastSeen.x, intel.lastSeen.y), certainty: 'lastSeen' };
   if (intel.radar) return { tank: ghost(intel.radar.x, null), certainty: 'radar' };
   if (intel.lastSeen) return { tank: ghost(intel.lastSeen.x, intel.lastSeen.y), certainty: 'radar' };
-  return { tank: ghost(me.x < WORLD_W / 2 ? WORLD_W - 500 : 500, null), certainty: 'guess' };
+  // deployment zones are public: guess they're still near where they started
+  return { tank: ghost(s.spawnXs[real.id] ?? (me.x < WORLD_W / 2 ? WORLD_W - 500 : 500), null), certainty: 'guess' };
 }
 
 /** Choose the shot (with skill-based error) for the current player's tank. */
@@ -149,9 +170,9 @@ export function planShot(s: MatchState, difficulty: Difficulty): Command {
   const me = s.tanks[s.turn];
   // Flak at an enemy loitering drone we can see, if it's within reach.
   if (me.ammo.flak > 0 && difficulty !== 'recruit') {
-    const threat = s.loiterers.find((l) => l.owner !== me.id && inSight(s, me.id, l.x, l.y));
+    const threat = s.loiterers.find((l) => areEnemies(s, l.owner, me.id) && inSight(s, me.id, l.x, l.y));
     if (threat) {
-      const ghost: Tank = { ...me, id: 1 - me.id, x: threat.x, y: threat.y + 20, shield: null, ammo: { ...me.ammo }, items: { ...me.items } };
+      const ghost: Tank = { ...me, id: threat.owner, x: threat.x, y: threat.y + 20, shield: null, ammo: { ...me.ammo }, items: { ...me.items } };
       const shot = findShot(s, me, ghost);
       if (shot.miss < 60) return { t: 'fire', ammo: 'flak', angle: shot.angle, power: shot.power };
     }
@@ -195,7 +216,8 @@ export function planDrive(s: MatchState, difficulty: Difficulty): { dir: 1 | -1;
 /** What the AI buys between rounds (within its credits), ending with 'ready'. */
 export function planShop(s: MatchState, player: number, difficulty: Difficulty): Command[] {
   const p = s.players[player];
-  const enemy = s.setup.classes[1 - player];
+  const enemyId = s.setup.classes.findIndex((_, i) => areEnemies(s, i, player));
+  const enemy = s.setup.classes[enemyId >= 0 ? enemyId : (player + 1) % s.setup.classes.length];
   let credits = p.credits;
   const inv = { ...p.inventory };
   const cmds: Command[] = [];

@@ -31,7 +31,7 @@ import {
   type MatchState,
 } from '../../src/sim';
 
-const COLS = 1500;
+import { COLS } from '../../src/sim';
 
 /** A match past the round-1 shop (both players ready, nothing bought). */
 function createMatch(setup: Parameters<typeof createRawMatch>[0]) {

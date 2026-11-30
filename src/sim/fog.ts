@@ -32,29 +32,35 @@ export function newIntel(): Intel {
   return { revealedUntil: -1, lastSeen: null, radar: null };
 }
 
-/** Can `observer` (a player index) see `tank` right now? */
+const sameTeam = (s: MatchState, a: number, b: number) => a === b || s.teams[a] === s.teams[b];
+
+/** Can `observer` (a player index) see `tank` right now? Teammates share vision. */
 export function isVisible(s: MatchState, observer: number, tank: Tank): boolean {
-  if (tank.id === observer || !tank.alive) return true;
-  const me = s.tanks[observer];
-  if (me && me.alive) {
-    const sight = TANK_CLASSES[me.cls].sight;
-    const dx = tank.x - me.x;
-    const dy = tank.y - me.y;
+  if (sameTeam(s, observer, tank.id) || !tank.alive) return true;
+  for (const mate of s.tanks) {
+    if (!mate.alive || !sameTeam(s, observer, mate.id)) continue;
+    const sight = TANK_CLASSES[mate.cls].sight;
+    const dx = tank.x - mate.x;
+    const dy = tank.y - mate.y;
     if (dx * dx + dy * dy <= sight * sight) return true;
   }
   return s.turnNumber <= s.intel[observer][tank.id].revealedUntil;
 }
 
+/** Reveal `enemy` to `observer` and the observer's teammates until `until`. */
 export function reveal(s: MatchState, observer: number, enemy: number, until: number): void {
-  const i = s.intel[observer][enemy];
-  i.revealedUntil = Math.max(i.revealedUntil, until);
+  for (let o = 0; o < s.intel.length; o++) {
+    if (!sameTeam(s, o, observer)) continue;
+    const i = s.intel[o][enemy];
+    i.revealedUntil = Math.max(i.revealedUntil, until);
+  }
 }
 
 /** Record where every currently-visible enemy is. Call after anything that moves tanks or reveals. */
 export function updateSightings(s: MatchState): void {
   for (let o = 0; o < s.tanks.length; o++) {
     for (const t of s.tanks) {
-      if (t.id === o || !t.alive) continue;
+      if (sameTeam(s, o, t.id) || !t.alive) continue;
       if (isVisible(s, o, t)) s.intel[o][t.id].lastSeen = { x: t.x, y: t.y, turn: s.turnNumber };
     }
   }
@@ -65,7 +71,7 @@ export function radarSweep(s: MatchState, player: number): void {
   const me = s.tanks[player];
   if (!me.radar || !me.alive) return;
   for (const t of s.tanks) {
-    if (t.id === player || !t.alive) continue;
+    if (sameTeam(s, player, t.id) || !t.alive) continue;
     s.intel[player][t.id].radar = {
       x: t.x + s.rng.range(-RADAR_JITTER, RADAR_JITTER),
       y: t.y + s.rng.range(-RADAR_JITTER / 2, RADAR_JITTER / 2),
@@ -134,7 +140,7 @@ export function droneStep(s: MatchState, operator: Tank, d: DroneState, ix: numb
   // Enemy counter-drone systems get one chance each as the drone enters their bubble.
   d.jammed = false;
   for (const t of s.tanks) {
-    if (t.id === operator.id || !t.alive) continue;
+    if (sameTeam(s, t.id, operator.id) || !t.alive) continue;
     const dx = d.x - t.x;
     const dy = d.y - (t.y - 12);
     const dist2 = dx * dx + dy * dy;
@@ -172,7 +178,7 @@ export function droneStep(s: MatchState, operator: Tank, d: DroneState, ix: numb
     d.bombs.push({ x: d.x, y: d.y + 6, vx: d.vx, vy: Math.max(0, d.vy), frame: d.frame });
   }
   for (const t of s.tanks) {
-    if (t.id === operator.id || !t.alive || d.revealed.includes(t.id)) continue;
+    if (sameTeam(s, t.id, operator.id) || !t.alive || d.revealed.includes(t.id)) continue;
     const dx = t.x - d.x;
     const dy = t.y - 10 - d.y;
     if (dx * dx + dy * dy <= DRONE_REVEAL * DRONE_REVEAL) d.revealed.push(t.id);
@@ -180,7 +186,7 @@ export function droneStep(s: MatchState, operator: Tank, d: DroneState, ix: numb
   // Strike drones explode on contact with an enemy tank or the ground.
   if (d.kind === 'strike') {
     for (const t of s.tanks) {
-      if (t.id === operator.id || !t.alive) continue;
+      if (sameTeam(s, t.id, operator.id) || !t.alive) continue;
       const b = hitbox(t);
       if (d.x >= b.x0 - 4 && d.x <= b.x1 + 4 && d.y >= b.y0 - 6 && d.y <= b.y1) {
         d.ended = 'hit';

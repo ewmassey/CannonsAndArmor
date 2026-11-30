@@ -1,6 +1,7 @@
 // All gameplay tunables. Values follow docs/GAME_DESIGN.md (starting points for playtesting).
 
-export const WORLD_W = 3000;
+/** Wide enough for four tanks, but under the 4096 px texture limit of many phones. */
+export const WORLD_W = 3600;
 export const WORLD_H = 1200;
 /** Terrain mask cell size in world units. */
 export const CELL = 2;

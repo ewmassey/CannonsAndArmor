@@ -9,7 +9,7 @@ export function hashState(s: MatchState): string {
       h = Math.imul(h, 0x01000193);
     }
   };
-  const nums: number[] = [s.rng.state, s.round, s.turn, s.turnNumber, s.firstPlayer, s.wind, ...s.scores, s.phase.length, s.map.length];
+  const nums: number[] = [s.rng.state, s.round, s.turn, s.turnNumber, s.firstPlayer, s.wind, ...s.scores, s.phase.length, s.map.length, ...s.teams, ...s.spawnXs];
   for (const p of s.players) {
     nums.push(p.credits, p.ready ? 1 : 0);
     for (const k of Object.keys(p.inventory).sort()) nums.push(p.inventory[k as keyof typeof p.inventory]);

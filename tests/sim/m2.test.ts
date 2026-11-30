@@ -15,6 +15,7 @@ import {
   hitGeometry,
   hitTank,
   hitbox,
+  COLS,
   planShop,
   DIFFICULTIES,
   type MatchState,
@@ -189,7 +190,7 @@ describe('special ammo', () => {
 describe('terrain helpers', () => {
   it('flat test terrain works', () => {
     const t = createEmptyTerrain();
-    fillTerrain(t, new Array(1500).fill(800));
+    fillTerrain(t, new Array(COLS).fill(800));
     expect(cellAt(t, 10, 401)).not.toBe(0);
   });
 });

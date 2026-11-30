@@ -27,6 +27,7 @@ import {
   planShield,
   planShot,
   planStrike,
+  areEnemies,
   startDrone,
   surfaceY,
   TANK_CLASSES,
@@ -89,7 +90,7 @@ export class BattleScene extends Phaser.Scene {
   displayTurn = 0;
   private tracer!: Phaser.GameObjects.Graphics;
   /** Each tank's most recent shell path, drawn faintly to help adjust aim. */
-  private lastPaths: (number[] | null)[] = [null, null];
+  private lastPaths: (number[] | null)[] = [];
   /** The human player on this device (-1 = AI vs AI: show everything). */
   viewer = -1;
   private fogG!: Phaser.GameObjects.Graphics;
@@ -286,7 +287,10 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private get speed(): number {
-    return this.fast ? 5 : 1;
+    // In 3-4 tank games, AI turns play faster so you aren't left waiting.
+    const s = this.session.state;
+    const boost = s.tanks.length > 2 && this.session.isAi(this.displayTurn) ? 2.2 : 1;
+    return (this.fast ? 5 : 1) * boost;
   }
 
   private wait(ms: number): Promise<void> {
@@ -371,7 +375,7 @@ export class BattleScene extends Phaser.Scene {
         await this.playCluster(ev.tank, ev.paths);
         break;
       case 'scan':
-        if (this.viewer < 0 || ev.player === this.viewer) await this.playScan(ev.revealed);
+        if (this.viewer < 0 || !areEnemies(this.session.state, ev.player, this.viewer)) await this.playScan(ev.revealed);
         else this.events.emit('radio', 'ENEMY SATELLITE PASS — YOU ARE EXPOSED');
         break;
       case 'drone': {
@@ -451,7 +455,7 @@ export class BattleScene extends Phaser.Scene {
           .setDepth(31);
         this.markerLabels.set(ev.player, label);
         sfx.radio();
-        if (ev.player === this.viewer) {
+        if (ev.player === this.viewer || (this.viewer >= 0 && !areEnemies(this.session.state, ev.player, this.viewer))) {
           this.events.emit('radio', `${ev.kind === 'rod' ? 'ROD' : 'STRIKE'} CALLED — LANDS NEXT TURN`);
         } else {
           this.events.emit('radio', `WARNING: ${ev.kind === 'rod' ? 'ORBITAL STRIKE' : 'AIR STRIKE'} MARKED — MOVE!`);
@@ -514,7 +518,7 @@ export class BattleScene extends Phaser.Scene {
         await this.playFall(ev);
         break;
       case 'destroyed':
-        if (ev.tank !== this.viewer) this.humanKills += 1;
+        if (this.viewer >= 0 && areEnemies(this.session.state, ev.tank, this.viewer)) this.humanKills += 1;
         this.killPath = this.lastProjectile;
         await this.playDestroyed(ev.tank);
         break;
@@ -528,7 +532,8 @@ export class BattleScene extends Phaser.Scene {
         const matchOver = this.session.state.phase === 'matchOver';
         let unlocks: string[] = [];
         if (matchOver && this.viewer >= 0) {
-          unlocks = recordMatch(ev.winner === this.viewer, ev.scores[this.viewer], this.humanKills).map((c) => c.name);
+          const myTeam = this.session.state.teams[this.viewer];
+          unlocks = recordMatch(ev.winner === myTeam, ev.scores[myTeam] ?? 0, this.humanKills).map((c) => c.name);
         }
         this.scene.launch('RoundEnd', { winner: ev.winner, scores: ev.scores, matchOver, unlocks });
         break;
@@ -546,7 +551,7 @@ export class BattleScene extends Phaser.Scene {
       v.root.destroy();
     }
     this.views = [];
-    this.lastPaths = [null, null];
+    this.lastPaths = s.tanks.map(() => null);
     for (const l of this.markerLabels.values()) l.destroy();
     this.markerLabels.clear();
     for (const sp of this.loiterSprites.values()) sp.destroy();
@@ -554,7 +559,7 @@ export class BattleScene extends Phaser.Scene {
     for (const gh of this.ghosts) gh.destroy();
     for (const gl of this.ghostLabels) gl.destroy();
     this.ghosts = s.tanks.map((t) =>
-      this.add.image(0, 0, `hull_${t.cls}_${t.id}`).setOrigin(0.5, 1).setTint(0x9aa0a6).setAlpha(0).setDepth(9).setFlipX(t.facing === -1),
+      this.add.image(0, 0, `hull_${t.cls}_${this.session.colorIdx(t.id)}`).setOrigin(0.5, 1).setTint(0x9aa0a6).setAlpha(0).setDepth(9).setFlipX(t.facing === -1),
     );
     this.ghostLabels = s.tanks.map(() =>
       this.add.text(0, 0, 'LAST SEEN', { fontFamily: FONT_MONO, fontSize: '14px', color: '#c9cfd4', stroke: '#0d0f0b', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(31).setVisible(false),
@@ -571,7 +576,7 @@ export class BattleScene extends Phaser.Scene {
     this.terrainR.drawAll(s.terrain);
     for (const t of s.tanks) {
       const root = this.add.container(t.x, t.y).setDepth(10);
-      const hull = this.add.image(0, 0, `hull_${t.cls}_${t.id}`).setOrigin(0.5, 1);
+      const hull = this.add.image(0, 0, `hull_${t.cls}_${this.session.colorIdx(t.id)}`).setOrigin(0.5, 1);
       const turret = this.add.image(-1, -TANK_H + 6, `turret_${t.cls}`).setOrigin(0.5, 1);
       const barrel = this.add.image(0, -TANK_H + 1, t.cls === 'longbow' ? 'barrel_long' : 'barrel').setOrigin(0, 0.5);
       const chute = this.add.image(0, -TANK_H - 30, 'chute').setOrigin(0.5, 1).setVisible(false);
@@ -724,7 +729,7 @@ export class BattleScene extends Phaser.Scene {
     const px = DPR / cam.zoom; // world units per css pixel
     const glow = this.add.image(mx, my, 'flash').setDepth(21).setTint(0xffa63d).setBlendMode(Phaser.BlendModes.ADD).setScale((44 * px) / 64);
     const shell = this.add.image(mx, my, 'shell').setDepth(22).setScale(Math.max(1, (10 * px) / 7));
-    const color = PAL.team[ev.tank];
+    const color = this.session.color(ev.tank);
     this.following = true;
     cam.startFollow(shell, false, 0.12, 0.12);
     const frames = path.length / 2;
@@ -821,7 +826,7 @@ export class BattleScene extends Phaser.Scene {
     this.lastProjectile = paths[Math.floor(paths.length / 2)];
     const cam = this.cameras.main;
     const px = DPR / cam.zoom;
-    const color = PAL.team[tank];
+    const color = this.session.color(tank);
     sfx.chute();
     const shells = paths.map((p) => this.add.image(p[0], p[1], texture).setDepth(22).setScale(Math.max(0.8, (7 * px) / 7)));
     const focus = this.add.zone(paths[0][0], paths[0][1], 1, 1);
@@ -981,7 +986,7 @@ export class BattleScene extends Phaser.Scene {
       }
       // aim hint: which armor face points at the player who is aiming
       const me = s.tanks[s.turn];
-      const showHint = s.phase === 'aiming' && !this.session.busy && !this.session.isAi(s.turn) && t.id !== s.turn && !v.wreck;
+      const showHint = s.phase === 'aiming' && !this.session.busy && !this.session.isAi(s.turn) && areEnemies(s, t.id, s.turn) && !v.wreck;
       v.hint.setVisible(showHint);
       if (showHint) {
         const cls = TANK_CLASSES[t.cls];
@@ -1002,7 +1007,7 @@ export class BattleScene extends Phaser.Scene {
       const frac = Math.max(0, v.hp / cls.hp);
       g.fillStyle(0x0d0f0b, 0.75).fillRect(bx - sw, by - sw, bw + 2 * sw, 5 + 2 * sw);
       g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 5);
-      g.fillStyle(PAL.team[t.id], 1).fillRect(bx, by - 3 - sw, 8, 2);
+      g.fillStyle(this.session.color(t.id), 1).fillRect(bx, by - 3 - sw, 8, 2);
       if (isTurn && (!this.session.busy || this.session.isAi(t.id))) {
         // active-unit marker
         const bob = Math.sin(this.time.now / 220) * 3;
@@ -1015,9 +1020,9 @@ export class BattleScene extends Phaser.Scene {
         const p = this.lastPaths[t.id];
         if (!p) continue;
         const own = t.id === s.turn;
-        g.fillStyle(PAL.team[t.id], own ? 0.55 : 0.3);
+        g.fillStyle(this.session.color(t.id), own ? 0.55 : 0.3);
         // an enemy's trail starts 30% in, so it doesn't point straight back at a hidden tank
-        const start = t.id === this.viewer || this.viewer < 0 ? 0 : Math.floor((p.length / 2) * 0.3);
+        const start = this.viewer < 0 || !areEnemies(s, t.id, this.viewer) ? 0 : Math.floor((p.length / 2) * 0.3);
         for (let i = start; i < p.length / 2; i += 4) g.fillCircle(p[i * 2], p[i * 2 + 1], 2.2 * sw);
       }
     }
@@ -1059,7 +1064,7 @@ export class BattleScene extends Phaser.Scene {
     if (!diff || sess.state.phase !== 'aiming') return;
     sess.busy = true;
     this.events.emit('aiThinking', me);
-    await this.wait(700);
+    await this.wait(sess.state.tanks.length > 2 ? 350 : 700);
     const jam = planJammer(sess.state, diff);
     if (jam) {
       sess.send(jam);
@@ -1154,7 +1159,7 @@ export class BattleScene extends Phaser.Scene {
         }
       }
       s.tanks.forEach((e) => {
-        if (e.id === this.viewer) return;
+        if (!areEnemies(s, e.id, this.viewer)) return;
         const intel = s.intel[this.viewer]?.[e.id];
         const gh = this.ghosts[e.id];
         const gl = this.ghostLabels[e.id];
@@ -1278,7 +1283,7 @@ export class BattleScene extends Phaser.Scene {
     this.following = false;
     this.smokeFx.explode(4, sprite.x, sprite.y);
     sprite.destroy();
-    if (tank !== this.viewer && revealed.includes(this.viewer)) this.events.emit('radio', 'ENEMY DRONE HAS SPOTTED YOU');
+    if (this.viewer >= 0 && areEnemies(this.session.state, tank, this.viewer) && revealed.includes(this.viewer)) this.events.emit('radio', 'ENEMY DRONE HAS SPOTTED YOU');
   }
 
   private async playAirstrike(x: number, paths: number[][]): Promise<void> {

@@ -99,7 +99,7 @@ describe('recon drone', () => {
   it('loses signal past its range', () => {
     const s = started(6);
     const me = s.tanks[s.turn];
-    const away = me.x < 1500 ? -10 : 10;
+    const away = me.x < 1800 ? -10 : 10;
     const up = flyDrone(s, me, Array(360).fill(0).flatMap(() => [0, -10]));
     expect(['signal', 'battery']).toContain(up.ended);
     void away;
