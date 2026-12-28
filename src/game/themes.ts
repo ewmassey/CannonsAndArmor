@@ -73,7 +73,9 @@ export const THEMES: Record<MapId, Theme> = {
   },
 };
 
-/** Paint the page behind the (transparent) game canvas with this map's sky. */
+/** Paint this map's sky behind the (transparent) game canvas. */
 export function applySky(t: Theme): void {
-  document.body.style.background = `${t.sky[0]} linear-gradient(180deg, ${t.sky[0]} 0%, ${t.sky[1]} 55%, ${t.sky[2]} 100%) fixed`;
+  document.body.style.background = t.sky[0];
+  const el = document.getElementById('game');
+  if (el) el.style.background = `linear-gradient(180deg, ${t.sky[0]} 0%, ${t.sky[1]} 55%, ${t.sky[2]} 100%)`;
 }

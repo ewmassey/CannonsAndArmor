@@ -40,14 +40,6 @@ export const FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation 
 /** Device pixel ratio used for rendering (capped for performance). */
 export const DPR = Math.min(window.devicePixelRatio || 1, 2);
 
-/** CSS-pixel safe-area insets (iPhone notch / home bar), read from a CSS env() probe element. */
-export function safeInsets(): { top: number; right: number; bottom: number; left: number } {
-  const el = document.getElementById('safe');
-  if (!el) return { top: 0, right: 0, bottom: 0, left: 0 };
-  const r = el.getBoundingClientRect();
-  return { top: r.top, left: r.left, right: window.innerWidth - r.right, bottom: window.innerHeight - r.bottom };
-}
-
 export function loadPref(key: string, fallback: boolean): boolean {
   try {
     const v = localStorage.getItem(`cna:${key}`);

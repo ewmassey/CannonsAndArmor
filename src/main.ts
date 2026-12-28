@@ -6,10 +6,15 @@ import { MenuScene } from './game/scenes/MenuScene';
 import { RoundEndScene } from './game/scenes/RoundEndScene';
 import { ShopScene } from './game/scenes/ShopScene';
 import { DPR } from './game/style';
+import { installPointerMapping, layoutView, viewSize } from './game/viewport';
 
 // Render at device resolution (capped) and scale the canvas back down with CSS, so text and
 // sprites stay crisp on retina phones.
-const size = () => ({ w: Math.round(window.innerWidth * DPR), h: Math.round(window.innerHeight * DPR) });
+const size = () => {
+  const v = viewSize();
+  return { w: Math.round(v.w * DPR), h: Math.round(v.h * DPR) };
+};
+layoutView();
 const s = size();
 
 const game = new Phaser.Game({
@@ -19,7 +24,8 @@ const game = new Phaser.Game({
   transparent: true,
   width: s.w,
   height: s.h,
-  scale: { mode: Phaser.Scale.NONE, zoom: 1 / DPR },
+  // Fullscreen the whole page, not a wrapper, so the turned view and sky survive.
+  scale: { mode: Phaser.Scale.NONE, zoom: 1 / DPR, fullscreenTarget: document.documentElement },
   input: { activePointers: 3 },
   fps: { panicMax: 20 },
   render: { antialias: true, powerPreference: 'high-performance' },
@@ -27,10 +33,19 @@ const game = new Phaser.Game({
   scene: [BootScene, MenuScene, BattleScene, HudScene, ShopScene, RoundEndScene],
 });
 
+installPointerMapping(game, DPR);
+
+// Android can lock landscape while fullscreen; elsewhere the turned view covers it.
+document.addEventListener('fullscreenchange', () => {
+  const o = screen.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void> }) | undefined;
+  if (document.fullscreenElement) o?.lock?.('landscape').catch(() => undefined);
+});
+
 let pending = 0;
 const onResize = () => {
   cancelAnimationFrame(pending);
   pending = requestAnimationFrame(() => {
+    layoutView();
     const n = size();
     game.scale.resize(n.w, n.h);
   });
