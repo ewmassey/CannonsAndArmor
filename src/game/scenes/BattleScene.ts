@@ -208,8 +208,6 @@ export class BattleScene extends Phaser.Scene {
       tint: 0xd8d3c0,
     }).setDepth(19);
 
-    const cam = this.cameras.main;
-    cam.setBounds(0, -900, WORLD_W, WORLD_H + 900);
     this.fitZoom();
     this.scale.on('resize', this.fitZoom, this);
     this.events.once('shutdown', () => {
@@ -229,6 +227,9 @@ export class BattleScene extends Phaser.Scene {
     const W = this.scale.width;
     // Show ~640 units of height, but never less than ~560 units of width (portrait phones).
     this.baseZoom = Math.min(H / 640, W / 560);
+    // Leave enough sky that the fully zoomed-out view never shows past the bottom of the map.
+    const top = Math.max(900, Math.ceil(H / this.clampZoom(0)) - WORLD_H);
+    this.cameras.main.setBounds(0, -top, WORLD_W, WORLD_H + top);
     this.cameras.main.setZoom(this.clampZoom(this.baseZoom));
   }
 
@@ -986,7 +987,7 @@ export class BattleScene extends Phaser.Scene {
       }
       // aim hint: which armor face points at the player who is aiming
       const me = s.tanks[s.turn];
-      const showHint = s.phase === 'aiming' && !this.session.busy && !this.session.isAi(s.turn) && areEnemies(s, t.id, s.turn) && !v.wreck;
+      const showHint = s.phase === 'aiming' && !this.session.busy && !this.session.isAi(s.turn) && areEnemies(s, t.id, s.turn) && !v.wreck && this.cameras.main.zoom > this.baseZoom * 0.7; // zoomed out, labels would pile up
       v.hint.setVisible(showHint);
       if (showHint) {
         const cls = TANK_CLASSES[t.cls];

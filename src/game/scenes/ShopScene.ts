@@ -208,7 +208,7 @@ export class ShopScene extends Phaser.Scene {
       new Button(this, px + pw - 105 * u, H - footer / 2 - 4 * u, {
         w: 210 * u,
         h: 52 * u,
-        label: 'DEPLOY ▶',
+        label: 'DEPLOY ►',
         size: Math.round(24 * u),
         stroke: PAL.amberHex,
         onClick: () => this.deploy(),
