@@ -291,12 +291,12 @@ export class MenuScene extends Phaser.Scene {
     const st = profile().stats;
     add(
       this.add
-        .text(10 * u, H - 8 * u, `CAREER  ${st.wins}W · ${st.losses}L · ${st.kills} KILLS`, {
+        .text(10 * u, 8 * u, `CAREER  ${st.wins}W · ${st.losses}L · ${st.kills} KILLS`, {
           fontFamily: FONT_MONO,
           fontSize: `${Math.round(12 * u)}px`,
           color: PAL.hudText,
         })
-        .setOrigin(0, 1),
+        .setOrigin(0, 0),
     );
   }
 

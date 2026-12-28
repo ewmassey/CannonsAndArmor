@@ -252,9 +252,87 @@ async function run(name, ctxOpts) {
   console.log(`✓ ${name}: shop → scan → drone → jammer → shield → fire → AI → air strike → strike drone → round 2 shop`);
 }
 
+/** Phone held upright: the game draws itself turned 90°, and real touches must land correctly. */
+async function runUpright(name, device) {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices[device] });
+  await ctx.addInitScript(() => localStorage.setItem('cna:mode', '1v1'));
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(BASE_URL);
+  await page.waitForFunction(() => !document.getElementById('boot'));
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${shots}${name}-menu.png` });
+  const cdp = await ctx.newCDPSession(page);
+  // game view (landscape CSS px) -> page px
+  const toPage = (g) => {
+    const v = page.viewportSize();
+    return v.height > v.width ? { x: v.width - g.y, y: g.x } : g;
+  };
+  const touch = (type, g) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: g ? [toPage(g)] : [] });
+  const tap = async (g) => {
+    await touch('touchStart', g);
+    await page.waitForTimeout(80);
+    await touch('touchEnd');
+    await page.waitForTimeout(250);
+  };
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#game canvas');
+    return { w: c.offsetWidth, h: c.offsetHeight };
+  });
+  if (view.w <= view.h) fail(`${name}: game view is not landscape (${view.w}x${view.h})`);
+
+  await tap({ x: view.w / 2, y: view.h * 0.76 }); // DEPLOY
+  await page.waitForFunction(() => window.__cna?.game.scene.isActive('Shop'), null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+  const button = (scene, label) =>
+    page.evaluate(
+      ([sc, l]) => {
+        const scn = window.__cna.game.scene.getScene(sc);
+        const b = scn.children.list.find((o) => o.type === 'Container' && o.visible && o.text?.text.startsWith(l));
+        const z = 1 / Math.min(window.devicePixelRatio, 2);
+        return b && { x: b.x * z, y: b.y * z };
+      },
+      [scene, label],
+    );
+  await tap(await button('Shop', '+'));
+  if ((await page.evaluate(() => window.__cna.session.state.players[0].inventory.he)) !== 1) fail(`${name}: tapping + did not buy`);
+  await page.screenshot({ path: `${shots}${name}-shop.png` });
+  await tap(await button('Shop', 'DEPLOY'));
+  const mine = () =>
+    page.waitForFunction(() => {
+      const s = window.__cna.session;
+      return s.state.turn === 0 && !s.busy && s.state.phase === 'aiming';
+    }, null, { timeout: 90000 });
+  await mine();
+  // drag right and up in the game's own frame: must aim right and up
+  const o = { x: view.w * 0.45, y: view.h * 0.55 };
+  await touch('touchStart', o);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', { x: o.x + i * 10, y: o.y - i * 10 });
+  await touch('touchEnd');
+  await page.waitForTimeout(200);
+  const aim = await page.evaluate(() => window.__cna.session.aim);
+  if (Math.abs(aim.angle - 45) > 4) fail(`${name}: 45° drag aimed at ${aim.angle}°`);
+  await page.screenshot({ path: `${shots}${name}-battle.png` });
+  // turn the phone on its side mid-match: same view, no longer rotated
+  const v = page.viewportSize();
+  await page.setViewportSize({ width: v.height, height: v.width });
+  await page.waitForTimeout(500);
+  if (await page.evaluate(() => document.body.classList.contains('rotated'))) fail(`${name}: still rotated after turning the phone`);
+  await page.screenshot({ path: `${shots}${name}-turned.png` });
+  await tap(await button('Hud', 'FIRE'));
+  await page.waitForFunction(() => window.__cna.session.log.some((c) => c.t === 'fire'), null, { timeout: 5000 });
+  await browser.close();
+  if (errors.length) fail(`${name}: page errors:\n${errors.join('\n')}`);
+  console.log(`✓ ${name}: upright phone plays in landscape → tap, buy, drag-aim → turn phone → fire`);
+}
+
 let code = 0;
 try {
   await run('phone', { ...devices['iPhone 13 landscape'], deviceScaleFactor: 2 });
+  await runUpright('upright-iphone', 'iPhone 13');
+  await runUpright('upright-android', 'Pixel 7');
   await run('laptop', { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
 } catch (e) {
   console.error(e.stack ?? e.message);

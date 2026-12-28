@@ -491,5 +491,6 @@ All the open questions from v0.1 have been answered (2026-11-29):
 | 24 | Maps | **Ridgeline**, **Dust Basin** (deep central valley, calm), **Frozen Pass** (high peaks, rock spires, strong wind, snowfall), **Outskirts** (concrete rubble cover, ruined skyline, ash). Pick one or Random each round |
 | 25 | Polish | **Kill cam** slow-motion replay of each round's winning shot; **career stats**; **camo** unlocks by wins (Desert 1, Winter 2, Urban Grey 4, Rust 6, Night Ops 10); **Settings**: sound, **Large Text**, Reduce Screen Shake, fullscreen |
 | 26 | 2v2 / FFA | **Up to 4 tanks**: 1v1, free-for-all with 3 or 4 tanks, and 2v2 (you + an AI ally). Teammates share vision; no credits for hitting teammates; AI turns play faster in 3-4 tank games. Map widened to 3600u (still under phones' 4096px texture limit). Up to 10 tanks deferred (needs tiled terrain drawing, a minimap and a pacing solution) |
+| 27 | Orientation | **Always landscape** on phones and tablets. Held upright, the game draws itself turned 90° (iPhones can't lock a web page's orientation), so it also works with rotation lock on |
 
 New open questions get added here as they come up during prototyping.
