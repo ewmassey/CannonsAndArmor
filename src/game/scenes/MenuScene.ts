@@ -23,7 +23,7 @@ const HOW_TO = [
   'You command ALPHA (blue) against the AI (orange). Win 2 rounds.',
   '',
   'AIM: drag on the battlefield (direction = angle, length = power).',
-  'DRIVE: hold ◀ ▶.  SHOP before each round with credits you earn.',
+  'DRIVE: hold ◄ ►.  SHOP before each round with credits you earn.',
   'ARMOR: hit the REAR or come down on the ROOF. Shallow hits RICOCHET.',
   'FOG: enemies outside your sight ring are hidden. Firing reveals you.',
   'RECON: scan, drones and radar find hidden enemies.',
@@ -128,7 +128,7 @@ export class MenuScene extends Phaser.Scene {
         new Button(this, x, rowY, {
           w: colW,
           h: 46 * u,
-          label: randomFoes ? 'RANDOM' : `◀  ${cls.name.toUpperCase()}  ▶`,
+          label: randomFoes ? 'RANDOM' : `◄  ${cls.name.toUpperCase()}  ►`,
           size: Math.round(19 * u),
           onClick: () => {
             if (randomFoes) return;

@@ -103,12 +103,12 @@ export class HudScene extends Phaser.Scene {
       this.nameText.push(txt(12, this.session.colorCss(t.id)));
       this.hpText.push(txt(12));
     }
-    this.roundText = txt(12, PAL.hudDim).setOrigin(0.5, 0);
-    this.windText = txt(16, PAL.amber).setOrigin(0.5, 0);
+    this.roundText = txt(12).setOrigin(0.5, 0).setStroke('#0d0f0b', 4);
+    this.windText = txt(16, PAL.amber).setOrigin(0.5, 0).setStroke('#0d0f0b', 4);
     this.callout = txt(22, PAL.hudText, FONT_HEAD).setOrigin(0.5).setAlpha(0).setStroke('#0d0f0b', 6);
-    this.aimText = txt(14).setOrigin(0.5);
-    this.pwrText = txt(14).setOrigin(0.5).setVisible(false);
-    this.fuelText = txt(11, PAL.hudDim);
+    this.aimText = txt(14).setOrigin(0.5).setStroke('#0d0f0b', 4);
+    this.pwrText = txt(14).setOrigin(0.5).setStroke('#0d0f0b', 4).setVisible(false);
+    this.fuelText = txt(11).setStroke('#0d0f0b', 4);
     this.creditsText = txt(14, PAL.amber).setStroke('#0d0f0b', 4);
     this.btnShield = new Button(this, 0, 0, { w: 10, h: 10, label: 'SHIELD', font: FONT_MONO, onClick: () => this.useShield() });
     this.btnFuel = new Button(this, 0, 0, { w: 10, h: 10, label: 'FUEL', font: FONT_MONO, onClick: () => this.useFuel() });
@@ -143,8 +143,8 @@ export class HudScene extends Phaser.Scene {
     this.btnCancel = new Button(this, 0, 0, { w: 10, h: 10, label: 'CANCEL', onClick: () => this.battle.endTargeting(false) }).setDepth(42);
     this.scanUntil = 0;
 
-    this.btnLeft = new Button(this, 0, 0, { w: 10, h: 10, label: '◀', hold: true });
-    this.btnRight = new Button(this, 0, 0, { w: 10, h: 10, label: '▶', hold: true });
+    this.btnLeft = new Button(this, 0, 0, { w: 10, h: 10, label: '◄', hold: true });
+    this.btnRight = new Button(this, 0, 0, { w: 10, h: 10, label: '►', hold: true });
     this.btnFire = new Button(this, 0, 0, { w: 10, h: 10, label: 'FIRE', stroke: PAL.amberHex, onClick: () => this.fire() });
     const nudge = (label: string, da: number, dp: number) =>
       new Button(this, 0, 0, { w: 10, h: 10, label, font: FONT_MONO, onClick: () => this.adjust(da, dp) });
@@ -188,14 +188,20 @@ export class HudScene extends Phaser.Scene {
     const portrait = H > W;
     const css = Math.min(W, H) / DPR;
     const u = (this.u = DPR * Math.max(0.8, Math.min(1.35, css / 400)) * (portrait ? 0.9 : 1) * textScale());
-    const m = 10 * u;
+    // Phones on their side: height is scarce, so everything sits in one slim bottom row. Boxes use
+    // `b`, which ignores Large Text: bigger letters should not mean bigger buttons.
+    const k = DPR * Math.max(0.8, Math.min(1, css / 400));
+    const readW = 64 * u + 8 * k; // room for "ANG 45°►"
+    const compact = !portrait && css < 500 && W - L - R >= 2 * 10 * k + 98 * k + 78 * k + 2 * (76 * k + readW) + 34 * k;
+    const b = compact ? k : u;
+    const m = 10 * b;
     const fs = (px: number) => `${Math.round(px * u)}px`;
 
     // Top: one HP panel per tank. Classic duel (landscape): panels at the corners with the
     // readouts between them; otherwise the panels share the top (2 per row in portrait with
     // 3-4 tanks) and the readouts sit underneath.
     const n = this.session.state.tanks.length;
-    const ph = 42 * u;
+    const ph = compact ? 14 * u + 22 * k : 42 * u;
     const duelPw = Math.min(210 * u, (W - L - R) / 2 - 70 * u);
     const duel = n === 2 && !portrait && W - L - R > 2 * duelPw + 44 * u + 2 * m + 330 * u;
     if (duel) {
@@ -206,7 +212,7 @@ export class HudScene extends Phaser.Scene {
       ];
     } else {
       const cols = portrait ? 2 : n;
-      const avail = W - L - R - 2 * m - 44 * u - m;
+      const avail = W - L - R - 2 * m - 36 * b - m;
       const pw = (avail - (cols - 1) * m) / cols;
       this.layoutRects.hp = this.session.state.tanks.map((_, i) => ({
         x: L + m + (i % cols) * (pw + m),
@@ -221,11 +227,11 @@ export class HudScene extends Phaser.Scene {
       this.nameText[p].setFontSize(fs(11)).setPosition(r.x + 8 * u, r.y + 5 * u);
       this.hpText[p].setFontSize(fs(11)).setPosition(r.x + r.w - 8 * u, r.y + 5 * u).setOrigin(1, 0);
     }
-    this.btnPause.resize(36 * u, ph, Math.round(14 * u)).setPosition(W - R - m - 18 * u, T + m + ph / 2);
+    this.btnPause.resize(36 * b, ph, Math.round(14 * u)).setPosition(W - R - m - 18 * b, T + m + ph / 2);
 
     // Top center: round + wind
     const cx = W / 2;
-    const readY = duel ? T + m : panelsBottom + 8 * u;
+    const readY = duel ? T + m : panelsBottom + 5 * b;
     this.roundText.setFontSize(fs(11)).setPosition(cx, readY);
     this.windText.setFontSize(fs(15)).setPosition(cx, readY + 15 * u);
     this.layoutRects.wind = { x: cx, y: T + m + 40 * u };
@@ -233,44 +239,62 @@ export class HudScene extends Phaser.Scene {
 
     // Bottom controls. Wide screens: drive | angle/power | FIRE side by side. Narrow (portrait
     // phones, or Large Text): stacked rows so nothing overlaps.
-    const bh = 54 * u;
+    const bh = compact ? 40 * k : 54 * u;
     const by = H - B - m - bh / 2;
-    const mw = 62 * u;
-    const nb = 38 * u;
-    const fw = 96 * u;
+    const mw = compact ? 46 * k : 62 * u;
+    const nb = 38 * b;
+    const fw = compact ? 78 * k : 96 * u;
     const needed = 2 * mw + 8 * u + 24 * u + nb * 3.9 + 12 * u + fw + 2 * m;
-    const stacked = (this.stacked = W - L - R < needed);
-    this.btnLeft.resize(mw, bh, Math.round(22 * u)).setPosition(L + m + mw / 2, by);
-    this.btnRight.resize(mw, bh, Math.round(22 * u)).setPosition(L + m + mw * 1.5 + 8 * u, by);
+    const stacked = !compact && W - L - R < needed;
+    this.stacked = stacked || compact; // angle and power are separate readouts
+    this.btnLeft.resize(mw, bh, Math.round(22 * b)).setPosition(L + m + mw / 2, by);
+    this.btnRight.resize(mw, bh, Math.round(22 * b)).setPosition(L + m + mw * 1.5 + 6 * b, by);
     // in stacked mode the angle/power row sits above the bottom row
     const nudgeRowY = by - bh / 2 - 10 * u - nb / 2;
     const above = stacked ? nudgeRowY - nb / 2 - 6 * u : by - bh / 2;
-    this.layoutRects.fuel = { x: L + m, y: above - 22 * u, w: mw * 2 + 8 * u, h: 8 * u };
-    this.fuelText.setFontSize(fs(10)).setPosition(L + m, above - 38 * u);
+    this.layoutRects.fuel = { x: L + m, y: above - (compact ? 13 * k : 22 * u), w: mw * 2 + 6 * b, h: compact ? 7 * k : 8 * u };
+    this.fuelText.setFontSize(fs(10)).setPosition(L + m, this.layoutRects.fuel.y - 15 * u);
     // stacked: leave room for a second row of ammo buttons under the action grid
-    const iy = above - 66 * u - (stacked ? 32 * u + 6 * u : 0);
-    // action grid: 3 columns x 3 rows, filled bottom-up with whatever gear you own
+    const ah = compact ? 30 * k : 36 * u;
+    const iy = compact ? this.layoutRects.fuel.y - 19 * u - ah / 2 : above - 66 * u - (stacked ? 38 * u : 0);
+    const gridStep = ah + 6 * b;
+    // action grid: 3 x 3 (2 columns on phones, so it stays clear of your tank), filled bottom-up with whatever gear you own
     this.actionSlots = [];
-    const aw = mw * 0.92;
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) this.actionSlots.push({ x: L + m + aw / 2 + c * (aw + 6 * u), y: iy - r * 42 * u });
+    const aw = compact ? 61 * u + 6 * k : mw * 0.92; // fits "AIR STRIKE"
+    const gridCols = compact ? 2 : 3;
+    const gridRows = compact ? 4 : 3;
+    for (let r = 0; r < gridRows; r++) {
+      for (let c = 0; c < gridCols; c++) this.actionSlots.push({ x: L + m + aw / 2 + c * (aw + 6 * b), y: iy - r * gridStep });
     }
-    for (const b of [this.btnShield, this.btnFuel, this.btnScan, this.btnDrone, this.btnJammer, this.btnStrike, this.btnRod]) b.resize(aw, 36 * u, Math.round(10 * u));
+    for (const btn of [this.btnShield, this.btnFuel, this.btnScan, this.btnDrone, this.btnJammer, this.btnStrike, this.btnRod]) btn.resize(aw, ah, Math.round(10 * u));
     // drone picker: a row of launch buttons above the grid
     for (const k of DRONE_KINDS) this.droneBtns[k]!.resize(110 * u, 40 * u, Math.round(12 * u));
-    this.pickerAt = { x: L + m + 55 * u, y: iy - 3 * 42 * u - 6 * u, step: 116 * u };
-    this.btnDrop.resize(130 * u, 52 * u, Math.round(20 * u)).setPosition(W - R - m - 75 * u, H - B - m - 24 * u - 64 * u);
-    this.btnReturn.resize(150 * u, 48 * u, Math.round(18 * u)).setPosition(W - R - m - 75 * u, H - B - m - 24 * u);
-    this.btnConfirm.resize(170 * u, 52 * u, Math.round(20 * u)).setPosition(W / 2 + 95 * u, H - B - m - 26 * u);
-    this.btnCancel.resize(150 * u, 52 * u, Math.round(18 * u)).setPosition(W / 2 - 85 * u, H - B - m - 26 * u);
+    this.pickerAt = { x: L + m + 55 * u, y: iy - gridRows * gridStep - 6 * b, step: 116 * u };
+    this.btnDrop.resize(130 * b, 52 * b, Math.round(20 * u)).setPosition(W - R - m - 75 * b, H - B - m - 24 * b - 64 * b);
+    this.btnReturn.resize(150 * b, 48 * b, Math.round(18 * u)).setPosition(W - R - m - 75 * b, H - B - m - 24 * b);
+    this.btnConfirm.resize(170 * b, 52 * b, Math.round(20 * u)).setPosition(W / 2 + 95 * b, H - B - m - 26 * b);
+    this.btnCancel.resize(150 * b, 52 * b, Math.round(18 * u)).setPosition(W / 2 - 85 * b, H - B - m - 26 * b);
     const hp0 = this.layoutRects.hp[0];
-    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, duel ? hp0.y + hp0.h + 6 * u : panelsBottom + 26 * u);
+    this.creditsText.setFontSize(fs(14)).setPosition(hp0.x + 4 * u, duel ? hp0.y + hp0.h + 6 * u : panelsBottom + (compact ? 6 * k : 26 * u));
 
     const fireX = W - R - m - fw / 2;
-    this.btnFire.resize(fw, bh * 1.15, Math.round(24 * u)).setPosition(fireX, by - bh * 0.075);
+    this.btnFire.resize(fw, bh * 1.15, Math.round(compact ? 24 * k : 24 * u)).setPosition(fireX, by - bh * 0.075);
 
-    const ch = 32 * u;
-    if (stacked) {
+    const ch = compact ? 30 * k : 32 * u;
+    if (compact) {
+      // one row: ◄ ►      [−] ANG [+]  [−] PWR [+]  FIRE
+      const group = 2 * nb + readW;
+      const p0 = fireX - fw / 2 - 12 * k - group; // power, next to FIRE
+      const a0 = p0 - 10 * k - group;
+      const font = Math.round(18 * u);
+      this.nudges[0].resize(nb, bh, font).setPosition(a0 + nb / 2, by);
+      this.nudges[1].resize(nb, bh, font).setPosition(a0 + group - nb / 2, by);
+      this.nudges[2].resize(nb, bh, font).setPosition(p0 + nb / 2, by);
+      this.nudges[3].resize(nb, bh, font).setPosition(p0 + group - nb / 2, by);
+      this.aimText.setFontSize(fs(13)).setPosition(a0 + group / 2, by).setLineSpacing(0);
+      this.pwrText.setVisible(true).setFontSize(fs(13)).setPosition(p0 + group / 2, by);
+      this.chips = { cw: 66 * u + 8 * k, ch, y: above - 8 * k - ch / 2, right: W - R - m, gap: 6 * k, left: L + m + 2 * (aw + 6 * k) + 6 * k };
+    } else if (stacked) {
       // one full-width row: [−] ANG [+]   [−] PWR [+]
       const half = (W - L - R - 2 * m) / 2;
       const g0 = L + m;
@@ -545,7 +569,7 @@ export class HudScene extends Phaser.Scene {
       this.fxText
         .setFontSize(Math.round(13 * u))
         .setPosition(bx, by - 30 * u - 3.4 * lh)
-        .setText(`● REC  ${DRONES[drone.kind].name.toUpperCase()}\n${drone.jammed ? '⚠ SIGNAL JAMMED' : hint[drone.kind]}`)
+        .setText(`● REC  ${DRONES[drone.kind].name.toUpperCase()}\n${drone.jammed ? '! SIGNAL JAMMED' : hint[drone.kind]}`)
         .setColor(drone.jammed ? '#ff8a6a' : '#bfe6ff');
       this.batteryLbl.setVisible(true).setFontSize(Math.round(12 * u)).setPosition(bx, by - 30 * u - lh);
       this.signalLbl.setVisible(true).setFontSize(Math.round(12 * u)).setPosition(bx, by + 14 * u - lh);
@@ -560,7 +584,7 @@ export class HudScene extends Phaser.Scene {
     if (this.killcam) {
       const bar = H * 0.12;
       g.fillStyle(0x000000, 0.92).fillRect(0, 0, W, bar).fillRect(0, H - bar, W, bar);
-      this.fxText.setFontSize(Math.round(20 * u)).setColor('#ffd36a').setPosition(16 * u, bar * 0.3).setText('▶ KILL CAM');
+      this.fxText.setFontSize(Math.round(20 * u)).setColor('#ffd36a').setPosition(16 * u, bar * 0.3).setText('► KILL CAM');
       for (const b of [this.btnLeft, this.btnRight, this.btnFire, ...this.nudges]) b.setVisible(false);
       for (const a of AMMO_ORDER) this.ammoBtns[a]!.setVisible(false);
       for (const b of [this.btnShield, this.btnFuel, this.btnScan, this.btnDrone, this.btnJammer, this.btnStrike, this.btnRod]) b.setVisible(false);
@@ -674,7 +698,7 @@ export class HudScene extends Phaser.Scene {
     const span = c.right - c.left;
     let perRow = Math.max(1, owned.length);
     let cw = Math.min(c.cw, span / perRow - c.gap);
-    if (cw < 62 * this.u && owned.length > 3) {
+    if (cw < Math.min(62 * this.u, c.cw * 0.85) && owned.length > 3) {
       perRow = Math.ceil(owned.length / 2);
       cw = Math.min(c.cw, span / perRow - c.gap);
     }
@@ -686,13 +710,13 @@ export class HudScene extends Phaser.Scene {
         continue;
       }
       const left = cur.ammo[a];
-      if (Math.abs(b.width - cw) > 0.5) b.resize(cw, c.ch, Math.round(Math.min(12 * this.u, cw / 5.2)));
+      if (Math.abs(b.width - cw) > 0.5) b.resize(cw, c.ch, Math.round(Math.min(12 * this.u, cw / 6)));
       // fill from the right; a second row (if needed) sits above the first
       const row = Math.floor(i / perRow);
       const inRow = Math.min(perRow, owned.length - row * perRow);
       const col = i - row * perRow;
       const rows = Math.ceil(owned.length / perRow);
-      b.setVisible(true).setPosition(c.right - cw / 2 - (inRow - 1 - col) * (cw + c.gap), c.y - (rows - 1 - row) * (c.ch + 6 * this.u));
+      b.setVisible(true).setPosition(c.right - cw / 2 - (inRow - 1 - col) * (cw + c.gap), c.y - (rows - 1 - row) * (c.ch + c.gap));
       b.setLabel(`${AMMO[a].short} ${left === Infinity ? '∞' : left}`);
       b.setEnabled(act && left > 0);
       b.setActive(cur.ammoSel === a);
@@ -775,28 +799,32 @@ export class HudScene extends Phaser.Scene {
       g.fillStyle(0x0b0d09, 1).fillRect(bx, by, bw, 7 * u);
       if (!hidden) g.fillStyle(frac > 0.5 ? PAL.hpGood : frac > 0.25 ? PAL.amberHex : PAL.danger, 1).fillRect(bx, by, bw * frac, 7 * u);
       for (let i = 1; i < 10; i++) g.fillStyle(0x0b0d09, 0.6).fillRect(bx + (bw * i) / 10, by, 1, 7 * u);
-      // drop the class name if the panel is too narrow for it
-      const nm = this.session.name(t.id) + (t.id === this.battle.viewer ? ' (YOU)' : '');
-      this.nameText[t.id].setText(`${nm} · ${cls.name.toUpperCase()}`);
-      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(nm);
-      if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u > r.w) this.nameText[t.id].setText(this.session.name(t.id));
-      if (!t.alive && !hidden) this.hpText[t.id].setText('DESTROYED');
-      this.hpText[t.id].setText(hidden ? 'HIDDEN' : `${Math.max(0, Math.round(hp))} HP${t.parachutes > 0 ? '  ⛉' : ''}`);
+      // use the longest wording that fits the panel
+      const short = this.session.name(t.id);
+      const nm = short + (t.id === this.battle.viewer ? ' (YOU)' : '');
+      const num = `${Math.max(0, Math.round(hp))}`;
+      const chute = t.parachutes > 0 ? ' ⛉' : '';
+      const full = hidden ? 'HIDDEN' : `${num} HP${chute}`;
+      for (const [a, b] of [[`${nm} · ${cls.name.toUpperCase()}`, full], [nm, full], [short, full], [short, hidden ? '?' : num + chute]]) {
+        this.nameText[t.id].setText(a);
+        this.hpText[t.id].setText(b);
+        if (this.nameText[t.id].width + this.hpText[t.id].width + 24 * u <= r.w) break;
+      }
     }
 
     const sc = this.battle.displayScores;
     this.roundText.setText(`ROUND ${s.round}   ${this.session.scoreLine(sc)}`);
     const w = s.wind;
-    const arrows = w === 0 ? '' : (w > 0 ? '▶' : '◀').repeat(Math.ceil(Math.abs(w) / 3.4));
+    const arrows = w === 0 ? '' : (w > 0 ? '►' : '◄').repeat(Math.ceil(Math.abs(w) / 3.4));
     this.windText.setText(w === 0 ? 'WIND · CALM' : w > 0 ? `WIND ${Math.abs(w)} ${arrows}` : `${arrows} ${Math.abs(w)} WIND`);
 
     const { angle, power } = this.session.aim;
     const elev = angle <= 90 ? angle : 180 - angle;
     if (this.stacked) {
-      this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◀' : '▶'}`);
+      this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◄' : '►'}`);
       this.pwrText.setText(`PWR ${String(power).padStart(3, ' ')}`);
     } else {
-      this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◀' : '▶'}\nPWR ${String(power).padStart(3, ' ')}`);
+      this.aimText.setText(`ANG ${String(elev).padStart(2, ' ')}°${angle > 90 ? '◄' : '►'}\nPWR ${String(power).padStart(3, ' ')}`);
     }
 
     // fuel gauge
